@@ -98,7 +98,14 @@ class DarkTunnelSniffer {
             val key = rawKey.toString()
             val decrypted = if (key.startsWith("Encrypted") && rawValue is ByteArray) {
                 try {
-                    decryptCfbBothModes(rawValue, KEY_192, IV)
+                    val plain = decryptCfbBothModes(rawValue, KEY_192, IV)
+                    // The decrypted blob is usually another MessagePack
+                    // document — unpack it; if not, keep the raw bytes.
+                    try {
+                        MessagePackCodec.unpack(plain)
+                    } catch (_: Exception) {
+                        plain
+                    }
                 } catch (_: Exception) {
                     rawValue
                 }
