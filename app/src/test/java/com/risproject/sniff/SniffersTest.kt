@@ -260,8 +260,12 @@ class SniffersTest {
         ))
         val outerEnc = cfb8Encrypt(key256, iv, outerPacked)
 
-        val file = ("{\"name\":\"dark test\",\"encryptedLockedConfig\":\"" +
-            Base64.getEncoder().encodeToString(outerEnc) + "\"}").toByteArray(Charsets.UTF_8)
+        // The real .dark file is base64(JSON), so encode it exactly like the
+        // app exports it.
+        val outerJson = "{\"name\":\"dark test\",\"encryptedLockedConfig\":\"" +
+            Base64.getEncoder().encodeToString(outerEnc) + "\"}"
+        val file = Base64.getEncoder()
+            .encodeToString(outerJson.toByteArray(Charsets.UTF_8)).toByteArray(Charsets.UTF_8)
 
         val result = SniffEngine.sniff(file, "config.dark")
         assertTrue(result.ok)
@@ -533,8 +537,10 @@ class SniffersTest {
                 z = v[p]
             }
             val y = v[0]
+            // C's `for (p=0; p<n-1; p++)` exits with p == n-1, so the canonical
+            // final step indexes the key with (n-1)&3.
             val mx = (((z ushr 5) xor (y shl 2)) + ((y ushr 3) xor (z shl 4))) xor
-                ((sum xor y) + (k[e] xor z))
+                ((sum xor y) + (k[(n - 1) and 3 xor e] xor z))
             v[n - 1] = v[n - 1] + mx
             z = v[n - 1]
         }
