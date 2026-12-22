@@ -17,14 +17,22 @@ APK Android untuk mengintip isi file config tunnel terkunci, langsung dari HP, t
 | `.slip` | SlipNet | base64 → AES-256-GCM kunci statis → profil pipe-delimited |
 | `.bpf` | sing-box | container gzip + varint (tanpa enkripsi) |
 
-Config **tidak terenkripsi** (JSON, base64-JSON, teks tunnel seperti `vless://`, `trojan://`)
-juga otomatis ditampilkan sebagai hasil sniff. File yang diproteksi **password/HWID**
-dilaporkan dengan pesan jelas, bukan error generik.
+Config **tidak terenkripsi** (JSON, base64-JSON, teks `key: value`, payload `[crlf]`,
+link tunnel `vmess://`, `vless://`, `trojan://`, `ss://`, `ssr://`, `ssh://`,
+`hysteria2://`, `tuic://`, ...) juga otomatis ditampilkan sebagai hasil sniff —
+link di-parse per field (address, port, uuid/password, SNI, network, path, name).
+File biner terenkripsi yang tidak dikenal **tidak lagi ditampilkan sebagai
+"Teks config" berisi mojibake**; sekarang muncul pesan error yang jelas plus
+pratinjau hex. File yang diproteksi **password/HWID** dilaporkan dengan pesan jelas.
 
 ## Fitur
 
 - Pilih file dari penyimpanan, atau kirim/buka file dari file manager (share/VIEW intent)
 - Ringkasan otomatis: payload, host, port, user, password, SNI, masa aktif, dll.
+- Tampilan hasil premium: badge status, tabel field monospace, blok JSON, teks bisa di-select
+- Bagikan langsung ke **Telegram** / **WhatsApp** (tombol khusus) — hasil dibungkus blok
+  kode ` ``` ` sehingga tampil rapi monospace dan bisa **disalin sekali tap** di Telegram/WA
+- Tombol salin: SALIN HASIL (format siap tempel) dan SALIN JSON (raw)
 - JSON hasil dekripsi lengkap + tombol salin & bagikan
 - Berjalan 100% offline; tidak ada byte config yang dikirim ke mana pun
 - Tema gelap, semua teks tebal

@@ -258,6 +258,19 @@ object Crypto {
         }
     }
 
+    /**
+     * Gate for the plain-text fallback: real config text is essentially ASCII.
+     * Encrypted blobs that accidentally survive a UTF-8 decode are full of
+     * accented/CJK mojibake and fail this check, so they are never shown as
+     * "teks config" again.
+     */
+    fun isMostlyAsciiPrintable(text: String, minRatio: Double = 0.85): Boolean {
+        if (text.isEmpty()) return false
+        if ('\uFFFD' in text) return false
+        val ok = text.count { it.code in 32..126 || it == '\n' || it == '\r' || it == '\t' }
+        return ok >= text.length * minRatio
+    }
+
     /** Decodes bytes as UTF-8 text, or null when the bytes are not valid UTF-8. */
     fun utf8OrNull(data: ByteArray): String? = try {
         val text = data.toString(Charsets.UTF_8)

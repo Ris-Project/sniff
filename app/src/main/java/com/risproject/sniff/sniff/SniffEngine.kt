@@ -1,5 +1,6 @@
 package com.risproject.sniff.sniff
 
+import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonParser
 
@@ -27,6 +28,9 @@ object SniffEngine {
     private val INTERESTING = Regex(
         "(?i)payload|proxy|sni|host|address|server|port|user|pass|uuid|expire|expired|note|banned|auth|type|protocol"
     )
+
+    /** `key: value` / `key = value` line used by plain-text config files. */
+    private val KEY_VALUE_LINE = Regex("^([\\w .\\-]{2,40})\\s*[:=]\\s*(\\S.*)$", RegexOption.MULTILINE)
 
     private fun allSniffers(): List<Pair<String, (ByteArray, String) -> SniffOutcome>> = listOf(
         "hc" to { b, f -> HC_LEGACY.sniff(b, f) },
@@ -91,53 +95,23 @@ object SniffEngine {
 
     /**
      * Plain-content fallback: pretty-prints unencrypted JSON, tunnel share
-     * links, or base64-wrapped text so nothing "looks broken" to the user.
+     * links, base64-wrapped text, or key:value config text.
+     *
+     * The gates are deliberately strict: a candidate must be mostly ASCII
+     * printable AND have a real config structure (JSON object, share links,
+     * `key: value` lines, `[crlf]` payloads). Encrypted blobs that happen to
+     * survive a UTF-8 decode are full of mojibake and are rejected here, so
+     * they can never again be presented as "Teks config (tidak terenkripsi)".
      */
     private fun sniffPlain(bytes: ByteArray, fileName: String): SniffOutcome? {
         val gson = GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create()
 
-        fun plainOutcome(label: String, text: String, keyInfo: String): SniffOutcome {
-            val trimmed = text.trim()
-            val summary: List<Pair<String, String>> =
-                if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-                    interestingRows(trimmed)
-                } else {
-                    listOf("content" to trimmed.take(220))
-                }
-            val pretty = try {
-                if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-                    gson.toJson(JsonParser.parseString(trimmed))
-                } else {
-                    gson.toJson(linkedMapOf("format" to label, "content" to trimmed.take(6000)))
-                }
-            } catch (_: Exception) {
-                gson.toJson(linkedMapOf("format" to label, "content" to trimmed.take(6000)))
-            }
-            return SniffOutcome(
-                ok = true,
-                formatName = label,
-                fileName = fileName,
-                sizeBytes = bytes.size,
-                keyInfo = keyInfo,
-                summary = summary,
-                prettyJson = pretty
-            )
-        }
-
         val text = Crypto.utf8OrNull(bytes)
-        if (text != null && text.isNotBlank()) {
-            val trimmed = text.trim()
-            if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-                try {
-                    JsonParser.parseString(trimmed)
-                    return plainOutcome("JSON biasa (tidak terenkripsi)", trimmed, "Tanpa enkripsi")
-                } catch (_: Exception) {
-                    // not valid JSON after all
-                }
-            }
-            if ("://" in trimmed || "@" in trimmed || "|" in trimmed) {
-                return plainOutcome("Teks config (tidak terenkripsi)", trimmed, "Tanpa enkripsi")
-            }
+        if (text != null && text.isNotBlank() && Crypto.isMostlyAsciiPrintable(text)) {
+            classifyPlainText(
+                text.trim(), gson, base64Wrapped = false,
+                fileName = fileName, sizeBytes = bytes.size
+            )?.let { return it }
         }
 
         val b64Candidate = text?.trim()
@@ -148,14 +122,156 @@ object SniffEngine {
                 val decoded = Crypto.decodeBase64Flexible(b64Candidate)
                 val inner = Crypto.utf8OrNull(decoded) ?: return null
                 val innerTrim = inner.trim()
-                if (innerTrim.startsWith("{") || "://" in innerTrim || "@" in innerTrim) {
-                    return plainOutcome("Base64 → JSON/teks (tidak terenkripsi)", innerTrim, "Base64 saja, tanpa enkripsi")
+                if (innerTrim.isNotBlank() && Crypto.isMostlyAsciiPrintable(innerTrim)) {
+                    classifyPlainText(
+                        innerTrim, gson, base64Wrapped = true,
+                        fileName = fileName, sizeBytes = bytes.size
+                    )?.let { return it }
                 }
             } catch (_: Exception) {
                 // not base64
             }
         }
         return null
+    }
+
+    /** Structure detection shared by raw text and base64-decoded inner text. */
+    private fun classifyPlainText(
+        trimmed: String,
+        gson: Gson,
+        base64Wrapped: Boolean,
+        fileName: String,
+        sizeBytes: Int
+    ): SniffOutcome? {
+        // 1. JSON document
+        if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+            try {
+                JsonParser.parseString(trimmed)
+                val prefix = if (base64Wrapped) "Base64 → JSON (tanpa enkripsi)" else "JSON biasa (tidak terenkripsi)"
+                return plainJsonOutcome(trimmed, prefix, gson, fileName, sizeBytes)
+            } catch (_: Exception) {
+                // not valid JSON after all
+            }
+        }
+
+        // 2. Tunnel share links (vmess://, vless://, trojan://, ss://, ...)
+        val links = ShareLinkParser.findLinks(trimmed)
+        if (links.isNotEmpty()) return linkOutcome(links, trimmed, gson, fileName, sizeBytes)
+
+        // 3. key: value / key = value style config text (HTTP Injector style)
+        val kvLines = KEY_VALUE_LINE.findAll(trimmed).toList()
+        if (kvLines.size >= 2) {
+            val rows = kvLines.take(14).map { match ->
+                val key = match.groupValues[1].trim().lowercase().replace(' ', '_')
+                key to match.groupValues[2].trim().take(400)
+            }
+            val label =
+                if (base64Wrapped) "Base64 → teks config (tanpa enkripsi)" else "Teks config (tidak terenkripsi)"
+            return plainRowsOutcome(rows, trimmed, label, gson, fileName, sizeBytes)
+        }
+
+        // 4. Raw payload text with [crlf] markers
+        if (trimmed.contains("[crlf]", ignoreCase = true) || trimmed.contains("[lf]", ignoreCase = true)) {
+            val rows = listOf("payload" to trimmed.take(600))
+            val label =
+                if (base64Wrapped) "Base64 → payload (tanpa enkripsi)" else "Payload mentah (tanpa enkripsi)"
+            return plainRowsOutcome(rows, trimmed, label, gson, fileName, sizeBytes)
+        }
+        return null
+    }
+
+    private fun plainJsonOutcome(
+        json: String,
+        label: String,
+        gson: Gson,
+        fileName: String,
+        sizeBytes: Int
+    ): SniffOutcome {
+        val pretty = try {
+            gson.toJson(JsonParser.parseString(json))
+        } catch (_: Exception) {
+            json
+        }
+        return SniffOutcome(
+            ok = true,
+            formatName = label,
+            fileName = fileName,
+            sizeBytes = sizeBytes,
+            keyInfo = "Tanpa enkripsi",
+            summary = interestingRows(json),
+            prettyJson = pretty
+        )
+    }
+
+    private fun linkOutcome(
+        links: List<String>,
+        fullText: String,
+        gson: Gson,
+        fileName: String,
+        sizeBytes: Int
+    ): SniffOutcome {
+        val parsed = links.take(10).map { link ->
+            val fields = ShareLinkParser.parseLink(link)
+            linkedMapOf(
+                "link" to link.take(400),
+                *fields.map { it.first to it.second }.toTypedArray()
+            )
+        }
+        val summary = mutableListOf<Pair<String, String>>()
+        parsed.firstOrNull()?.forEach { (key, value) ->
+            if (key != "link") summary.add(key to value.take(300))
+        }
+        if (links.size > 1) summary.add("jumlah link" to links.size.toString())
+
+        val doc = linkedMapOf(
+            "format" to ShareLinkParser.fileLabel(links),
+            "jumlahLink" to links.size,
+            "links" to parsed
+        )
+        val pretty = try {
+            gson.toJson(doc)
+        } catch (_: Exception) {
+            fullText.take(6000)
+        }
+        return SniffOutcome(
+            ok = true,
+            formatName = ShareLinkParser.fileLabel(links),
+            fileName = fileName,
+            sizeBytes = sizeBytes,
+            keyInfo = "Tanpa enkripsi",
+            summary = summary,
+            prettyJson = pretty
+        )
+    }
+
+    private fun plainRowsOutcome(
+        rows: List<Pair<String, String>>,
+        fullText: String,
+        label: String,
+        gson: Gson,
+        fileName: String,
+        sizeBytes: Int
+    ): SniffOutcome {
+        val doc = linkedMapOf<String, Any?>("format" to label)
+        rows.forEach { (key, value) ->
+            val uniqueKey = if (doc.containsKey(key)) "$key (2)" else key
+            doc[uniqueKey] = value
+        }
+        doc["content"] = fullText.take(6000)
+        val pretty = try {
+            gson.toJson(doc)
+        } catch (_: Exception) {
+            fullText.take(6000)
+        }
+        return SniffOutcome(
+            ok = true,
+            formatName = label,
+            fileName = fileName,
+            sizeBytes = sizeBytes,
+            keyInfo = "Tanpa enkripsi",
+            summary = rows,
+            prettyJson = pretty
+        )
     }
 
     /**

@@ -649,4 +649,79 @@ class SniffersTest {
         val result = SniffEngine.sniff(ByteArray(16) { 0x5a }, "broken.hat")
         assertFalse(result.ok)
     }
+
+    // ------------------------------------------------------------------
+    // Regression: encrypted .hc blobs must never surface as plain text
+    // ------------------------------------------------------------------
+
+    /**
+     * Mimics the "v2ray.hc" failure: an encrypted blob that happens to decode
+     * as valid UTF-8 (Latin-1 mojibake) and even contains '@'. The old plain
+     * fallback showed this as "Teks config (tidak terenkripsi)" with garbage
+     * content. It must be a clean error instead.
+     */
+    @Test
+    fun binaryMojibake_isNeverReportedAsPlainTextConfig() {
+        val sample = "è?6áu- B«Ç[ðI®gI±i°©1sêêèa%1H¾¤m+üüLeFêàz¼È¾¿2_è¿õâèôÂÃè=+h¾9¾È¤ý0ÔÃ+Jã"
+        val sb = StringBuilder()
+        while (sb.length < 9000) {
+            sb.append(sample)
+            if (sb.length % 7 == 0) sb.append('@')
+        }
+        val result = SniffEngine.sniff(sb.toString().toByteArray(Charsets.UTF_8), "v2ray.hc")
+        assertFalse("mojibake tidak boleh dianggap teks config", result.ok)
+        assertTrue(result.message!!.contains(".hc"))
+    }
+
+    /** Valid UTF-8 garbage made purely of ASCII, with an '@' and ':' inside. */
+    @Test
+    fun asciiNoise_isNeverReportedAsPlainTextConfig() {
+        val noise = buildString {
+            repeat(600) { i ->
+                append(if (i % 11 == 0) '@' else (33 + (i * 17) % 90).toChar())
+            }
+        }
+        val result = SniffEngine.sniff(noise.toByteArray(Charsets.UTF_8), "noise.hc")
+        assertFalse(result.ok)
+    }
+
+    @Test
+    fun vmessLink_isDecodedIntoFields() {
+        val json = "{\"v\":\"2\",\"ps\":\"MyVPS\",\"add\":\"103.1.2.3\",\"port\":\"443\"," +
+            "\"id\":\"b831381d-6324-4d53-ad4f-8cda48b30811\",\"aid\":\"0\",\"net\":\"ws\"," +
+            "\"type\":\"none\",\"host\":\"cdn.example.com\",\"path\":\"/wss\",\"tls\":\"tls\"," +
+            "\"sni\":\"sni.example.com\"}"
+        val b64 = Base64.getEncoder().encodeToString(json.toByteArray(Charsets.UTF_8))
+        val result = SniffEngine.sniff("vmess://$b64".toByteArray(Charsets.UTF_8), "v2ray.txt")
+        assertTrue(result.ok)
+        assertTrue(result.formatName.contains("vmess", ignoreCase = true))
+        assertTrue(result.summary.any { it.first == "address" && it.second == "103.1.2.3" })
+        assertTrue(result.summary.any { it.first == "port" && it.second == "443" })
+        assertTrue(result.summary.any { it.first == "sni" && it.second == "sni.example.com" })
+        assertTrue(result.prettyJson!!.contains("b831381d-6324-4d53-ad4f-8cda48b30811"))
+    }
+
+    @Test
+    fun vlessLink_isDecodedIntoFields() {
+        val link = "vless://b831381d-6324-4d53-ad4f-8cda48b30811@1.2.3.4:443" +
+            "?encryption=none&security=tls&sni=cdn.example.com&type=ws&host=cdn.example.com" +
+            "&path=%2Fvless#MyVLESS"
+        val result = SniffEngine.sniff(link.toByteArray(Charsets.UTF_8), "akun.txt")
+        assertTrue(result.ok)
+        assertTrue(result.formatName.contains("vless", ignoreCase = true))
+        assertTrue(result.summary.any { it.first == "address" && it.second == "1.2.3.4" })
+        assertTrue(result.summary.any { it.first == "sni" && it.second == "cdn.example.com" })
+        assertTrue(result.summary.any { it.first == "name" && it.second == "MyVLESS" })
+    }
+
+    @Test
+    fun plainKeyText_stillDetectedAsTeksConfig() {
+        val text = "payload: GET / HTTP/1.1[crlf]Host: example.com[crlf][crlf]\n" +
+            "sshAddress: 5.6.7.8:22\npassword: rahasia123"
+        val result = SniffEngine.sniff(text.toByteArray(Charsets.UTF_8), "catatan.txt")
+        assertTrue(result.ok)
+        assertTrue(result.formatName.contains("Teks config"))
+        assertTrue(result.summary.any { it.first == "password" && it.second == "rahasia123" })
+        assertTrue(result.summary.any { it.first == "sshaddress" && it.second == "5.6.7.8:22" })
+    }
 }
