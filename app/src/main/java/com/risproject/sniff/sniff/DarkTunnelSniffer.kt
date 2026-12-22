@@ -5,12 +5,24 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonParser
 
 /**
- * Dark Tunnel (.dark) sniffer.
+ * Dark Tunnel (.dark) sniffer — complete unpack, matching the reference
+ * decryptor (YumeeKunn/darktunnel-decrypt) exactly:
  *
- * Format: darktunnel://<base64-url-json> (or plain base64) whose JSON holds
- * `encryptedLockedConfig`. That value is AES-CFB encrypted with a static app
- * key + IV; the decrypted bytes are MessagePack. Nested values whose key
- * starts with "Encrypted" are themselves AES-CFB blobs with a second key.
+ * 1. File text: `darktunnel://<base64url JSON>` (or plain base64 / inline JSON).
+ * 2. JSON.encryptedLockedConfig (base64url)
+ *      -> AES-CFB (256-bit app key, static IV) -> msgpack
+ *         {LockedAppConfig, EncryptedLockedConfig}
+ * 3. EncryptedLockedConfig (bytes)
+ *      -> AES-CFB (192-bit app key, static IV) -> msgpack
+ *         {InjectConfig, SshConfig, V2RayConfig}
+ * 4. every "Encrypted*" byte field inside those sections
+ *      -> AES-CFB 192-bit with the IV RESET per field -> PLAIN TEXT
+ *        (Payload, Host, Port, User, Password, UUID, ...). Some variants pack
+ *        a nested msgpack blob instead of text — both are handled, and text
+ *        is checked FIRST so payloads are never corrupted into integers.
+ *
+ * CFB128 (full-segment, Go/PyCryptodome reference) is tried before CFB8 so
+ * both the current app and older PyCryptodome-based exports open.
  */
 class DarkTunnelSniffer {
 
@@ -19,16 +31,6 @@ class DarkTunnelSniffer {
         internal val KEY_192 = "F)J@NcRfUjXn2r4u7x!A%D*G".toByteArray()
         internal val IV = "232e39185523184a5723586242200e05"
             .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
-
-        /** Tries CFB8 first (PyCryptodome default), then CFB128 (Go default). */
-        internal fun decryptCfbBothModes(data: ByteArray, key: ByteArray, iv: ByteArray): ByteArray {
-            try {
-                return Crypto.aesCfbDecrypt(key, iv, data)
-            } catch (_: Exception) {
-                // fall through
-            }
-            return Crypto.aesCfb128Decrypt(key, iv, data)
-        }
 
         private val pretty = GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create()
     }
@@ -43,31 +45,10 @@ class DarkTunnelSniffer {
                 ?: throw DecryptionException("File Dark Tunnel tidak punya field encryptedLockedConfig")
 
             val lockedBytes = Crypto.decodeBase64Flexible(locked)
-            // CFB8 matches the PyCryptodome-based tools; CFB128 matches the Go
-            // implementations. The one whose output is valid MessagePack wins.
-            var unpacked: Any? = null
-            for (mode in listOf("cfb8", "cfb128")) {
-                val decrypted = try {
-                    if (mode == "cfb8") {
-                        Crypto.aesCfbDecrypt(KEY_256, IV, lockedBytes)
-                    } else {
-                        Crypto.aesCfb128Decrypt(KEY_256, IV, lockedBytes)
-                    }
-                } catch (_: Exception) {
-                    continue
-                }
-                try {
-                    unpacked = MessagePackCodec.unpack(decrypted)
-                    break
-                } catch (_: Exception) {
-                    // wrong feedback size; try the next mode
-                }
-            }
-            if (unpacked == null) {
-                throw DecryptionException(
-                    "Payload Dark Tunnel tidak valid setelah dekripsi (CFB8/CFB128)."
+            val unpacked = unpackCfb(lockedBytes, KEY_256)
+                ?: throw DecryptionException(
+                    "Payload Dark Tunnel tidak valid setelah dekripsi (CFB128/CFB8)."
                 )
-            }
             val mutable = decryptEncryptedFields(unpacked)
 
             val output = linkedMapOf<String, Any?>()
@@ -82,8 +63,8 @@ class DarkTunnelSniffer {
                 formatName = "Dark Tunnel (.dark)",
                 fileName = fileName,
                 sizeBytes = bytes.size,
-                keyInfo = "AES-CFB 256 + 192 (kunci statis app) + MessagePack",
-                summary = SniffEngine.interestingRows(json),
+                keyInfo = "AES-CFB 256 + 192 (kunci statis app) + MessagePack — semua section terbuka",
+                summary = DarkSummary.build(json),
                 prettyJson = json
             )
         } catch (e: DecryptionException) {
@@ -93,35 +74,149 @@ class DarkTunnelSniffer {
         }
     }
 
+    /** Decrypts with AES-CFB128 then CFB8, returning the first whose output unpacks as msgpack. */
+    private fun unpackCfb(data: ByteArray, key: ByteArray): Any? {
+        for (plain in cfbCandidates(data, key)) {
+            try {
+                return MessagePackCodec.unpack(plain)
+            } catch (_: Exception) {
+                // wrong mode or wrong feedback size; try the next
+            }
+        }
+        return null
+    }
+
+    /** Both CFB variants in reference order: CFB128 (full segment) first, then CFB8. */
+    internal fun cfbCandidates(data: ByteArray, key: ByteArray): List<ByteArray> {
+        val out = mutableListOf<ByteArray>()
+        try {
+            out.add(Crypto.aesCfb128Decrypt(key, IV, data))
+        } catch (_: Exception) {
+        }
+        try {
+            val cfb8 = Crypto.aesCfbDecrypt(key, IV, data)
+            if (out.isEmpty() || !out[0].contentEquals(cfb8)) out.add(cfb8)
+        } catch (_: Exception) {
+        }
+        return out
+    }
+
+    /**
+     * Walks the whole msgpack tree. Every key starting with "Encrypted" whose
+     * value is bytes (or a base64 string) is decrypted with the 192-bit key
+     * and the IV reset per field — the result is plain text (checked first),
+     * possibly a nested msgpack document, else kept as hex. The key name loses
+     * its "Encrypted" prefix, exactly like the reference output
+     * (EncryptedPayload -> Payload, EncryptedConfig -> Config, ...).
+     *
+     * Byte values under normal keys (some app versions pack nested sections
+     * as binary instead of maps) are unpacked as msgpack when valid, so no
+     * section ever stays locked inside hex.
+     */
     private fun decryptEncryptedFields(value: Any?): Any? = when (value) {
         is Map<*, *> -> value.entries.associate { (rawKey, rawValue) ->
             val key = rawKey.toString()
-            val decrypted = if (key.startsWith("Encrypted") && rawValue is ByteArray) {
-                try {
-                    val plain = decryptCfbBothModes(rawValue, KEY_192, IV)
-                    // The decrypted blob is usually another MessagePack
-                    // document — unpack it; if not, keep the raw bytes.
-                    try {
-                        MessagePackCodec.unpack(plain)
-                    } catch (_: Exception) {
-                        plain
-                    }
+            val encryptedBytes = when (rawValue) {
+                is ByteArray -> rawValue
+                is String -> try {
+                    Crypto.decodeBase64Flexible(rawValue)
                 } catch (_: Exception) {
-                    rawValue
+                    null
                 }
-            } else rawValue
-            key to decryptEncryptedFields(decrypted)
+                else -> null
+            }
+            val renamed = key.removePrefix("Encrypted").ifEmpty { key }
+            val decrypted: Any? = when {
+                key.startsWith("Encrypted") && encryptedBytes != null && encryptedBytes.isNotEmpty() ->
+                    openEncryptedField(encryptedBytes)
+                rawValue is ByteArray && rawValue.isNotEmpty() -> maybeUnpackMsgpack(rawValue)
+                else -> rawValue
+            }
+            renamed to decryptEncryptedFields(decrypted)
         }
         is List<*> -> value.map { decryptEncryptedFields(it) }
         else -> value
     }
+
+    /** Nested sections packed as binary instead of maps are still opened. */
+    private fun maybeUnpackMsgpack(data: ByteArray): Any? = try {
+        MessagePackCodec.unpack(data)
+    } catch (_: Exception) {
+        data
+    }
+
+    /** One layer-3 field: text first (never corrupted), then nested msgpack, then hex. */
+    private fun openEncryptedField(data: ByteArray): Any? {
+        var firstBinary: ByteArray? = null
+        for (plain in cfbCandidates(data, KEY_192)) {
+            if (plain.isEmpty()) continue
+            if (firstBinary == null) firstBinary = plain
+            // 1. Plain text is the normal case — checked FIRST.
+            if (Crypto.isMostlyPrintableUtf8(plain)) {
+                return plain.toString(Charsets.UTF_8).trim('\u0000', ' ', '\r', '\n')
+            }
+            // 2. Some variants nest another msgpack document.
+            try {
+                return MessagePackCodec.unpack(plain)
+            } catch (_: Exception) {
+                // try the next CFB mode
+            }
+        }
+        // 3. Binary result: hex, readable and complete.
+        return firstBinary?.let { Crypto.hexEncode(it) } ?: data
+    }
+}
+
+/** Complete summary builder: every non-empty field, shown with bare key names. */
+internal object DarkSummary {
+    fun build(json: String, limit: Int = 200): List<Pair<String, String>> {
+        val rows = mutableListOf<Pair<String, String>>()
+        try {
+            flatten(JsonParser.parseString(json), "", rows)
+        } catch (_: Exception) {
+            return SniffEngine.interestingRows(json)
+        }
+        return rows.take(limit)
+    }
+
+    private fun flatten(element: JsonElement, prefix: String, rows: MutableList<Pair<String, String>>) {
+        when {
+            element.isJsonObject -> element.asJsonObject.entrySet().forEach { (key, child) ->
+                flatten(child, if (prefix.isEmpty()) key else "$prefix.$key", rows)
+            }
+            element.isJsonArray -> element.asJsonArray.forEachIndexed { index, child ->
+                flatten(child, "$prefix[$index]", rows)
+            }
+            element.isJsonNull -> {}
+            else -> {
+                val text = element.asJsonPrimitive.asString
+                if (text.isNotBlank()) {
+                    // Bare field name (Payload, Host, Port, ...) like the
+                    // reference output; duplicates get a counter suffix.
+                    val bare = prefix.substringAfterLast('.')
+                    val unique = if (rows.any { it.first == bare }) "$bare (${rows.count { it.first == bare || it.first.startsWith("$bare (") } + 1})" else bare
+                    rows.add(unique to text.take(2000))
+                }
+            }
+        }
+    }
 }
 
 internal object MessagePackCodec {
+    /**
+     * Unpacks exactly ONE msgpack document and requires the unpacker to have
+     * consumed every byte. Without the full-consumption check, random CFB
+     * garbage whose first byte happens to be a valid msgpack marker (a short
+     * fixint/fixstr) would "successfully unpack" and steal the win from the
+     * correct CFB mode.
+     */
     fun unpack(bytes: ByteArray): Any? {
         try {
             org.msgpack.core.MessagePack.newDefaultUnpacker(bytes).use { unpacker ->
                 val value = unpacker.unpackValue()
+                if (unpacker.hasNext()) {
+                    throw DecryptionException("Sisa byte setelah nilai msgpack")
+                }
                 return toKotlin(value)
             }
         } catch (e: Exception) {
@@ -186,12 +281,16 @@ internal object JsonUtils {
         if (Crypto.isMostlyPrintableUtf8(bytes)) {
             return parseJsonString(bytes.toString(Charsets.UTF_8))
         }
-        return mapOf(
-            "encoding" to "base64",
-            "data" to java.util.Base64.getEncoder().encodeToString(bytes)
-        )
+        // Binary leftovers (e.g. LockedAppConfig.Password): hex like the
+        // reference decryptor prints, never cut off.
+        return Crypto.hexEncode(bytes)
     }
 
+    /**
+     * Parses a JSON-looking string. Dark Tunnel V2Ray templates contain bare
+     * `$VARS` placeholders that break strict JSON — they are quoted before the
+     * retry so the config still parses completely.
+     */
     private fun parseJsonString(value: String): Any {
         val trimmed = value.trim()
         if (!((trimmed.startsWith('{') && trimmed.endsWith('}')) ||
@@ -201,7 +300,15 @@ internal object JsonUtils {
             val element = JsonParser.parseString(trimmed)
             pretty.fromJson(element, Any::class.java) ?: value
         } catch (_: Exception) {
-            value
+            try {
+                val element = JsonParser.parseString(sanitizeTemplateVars(trimmed))
+                pretty.fromJson(element, Any::class.java) ?: value
+            } catch (_: Exception) {
+                value
+            }
         }
     }
+
+    private fun sanitizeTemplateVars(text: String): String =
+        Regex("(?<=[:\\[,])(\\\$[A-Z_0-9]+)(?=[,\\]}])").replace(text, "\"$1\"")
 }

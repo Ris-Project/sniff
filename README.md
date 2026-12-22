@@ -1,6 +1,6 @@
 # Sniff Config
 
-APK Android untuk membuka paksa file config tunnel terkunci, langsung dari HP, tanpa membuka aplikasi tunnel-nya. v2.2.0: **file terkunci dibuka paksa**, **hasil tampil lengkap**, **tampilan premium**.
+APK Android untuk membuka paksa file config tunnel terkunci, langsung dari HP, tanpa membuka aplikasi tunnel-nya. v2.3.0: **hasil Dark Tunnel bongkar lengkap 3 lapis**, **error per format tidak salah tunjuk**, **file rusak mojibake diperbaiki otomatis**.
 
 **Format yang didukung:**
 
@@ -8,7 +8,7 @@ APK Android untuk membuka paksa file config tunnel terkunci, langsung dari HP, t
 | --- | --- | --- |
 | `.hc` | HTTP Custom | Legacy XOR + AES-128-ECB; baru: HCX1 ChaCha20 + HCCFG envelope (XChaCha20 + HMAC + HKDF) |
 | `.ehi` | HTTP Injector | AES-CBC (matrix IV) + XXTEA + Argon2id + XChaCha20-Poly1305 |
-| `.dark` | Dark Tunnel | base64 JSON → AES-CFB (CFB8/CFB128) → MessagePack (+ nested) |
+| `.dark` | Dark Tunnel | base64 JSON → AES-CFB 256 → msgpack → AES-CFB 192 → msgpack (InjectConfig/SshConfig/V2RayConfig) → dekripsi per field → teks |
 | `.ziv` | ZIVPN Tunnel | `salt.nonce.ct` → PBKDF2-HMAC-SHA256 → AES-128-GCM → XML entry |
 | `.nm` | NetMod VPN | base64 → AES-128-ECB kunci ASCII + PKCS7 → JSON / URI |
 | `.hat` | HA Tunnel Plus | base64 → AES-128-ECB (SHA-1 key statis) → JSON |
@@ -44,6 +44,28 @@ Hasil yang terbuka paksa ditandai badge `⚠ TERKUNCI → TERBUKA` di kartu hasi
 - Nilai field hingga 4000 karakter per baris, konten teks hingga 20000 karakter
 - JSON hasil dekripsi tampil **penuh** (scrollable), tanpa pemotongan 6000 karakter
 - Ringkasan HCCFG kini dirakit langsung dari section yang didekripsi (JSON + HPC1)
+- **Dark Tunnel bongkar tuntas 3 lapis** mengikuti referensi dekripsi terbaru:
+  layer 1 (AES-256-CFB) → `LockedAppConfig` + `EncryptedLockedConfig`,
+  layer 2 (AES-192-CFB) → `InjectConfig` + `SshConfig` + `V2RayConfig`,
+  layer 3 → setiap field `Encrypted*` didekripsi **per field (IV reset)** dan tampil
+  sebagai teks utuh (Payload, Host, Port, User, Pass, UUID) — nama field juga berubah
+  dari `EncryptedPayload` menjadi `Payload`. Field teks **tidak pernah lagi korup
+  jadi angka acak** (bug msgpack lama), section biner tetap dibuka sebagai msgpack,
+  JSON V2Ray dengan template `$VARS` tetap ter-parse.
+
+## Perbaikan v2.3.0
+
+- **Error tidak salah tunjuk engine lagi**: file `.hc` yang gagal kini melaporkan
+  pesan HTTP Custom (semua 28 kunci dicoba), bukan pesan `.bpf (0x03)` yang membingungkan.
+- **Perbaikan mojibake otomatis**: file yang rusak saat dikirim sebagai teks
+  (pola `C2/C3 …` Latin-1→UTF-8, persis seperti laporan user) diperbaiki otomatis,
+  lalu semua mesin dekripsi dicoba ulang pada hasil perbaikannya.
+- `.hc` kini mencoba semua bentuk data: deobfuscated ketat (persis decrypt.py,
+  per code point), lenien, mentah, dan hasil perbaikan encoding.
+- Unpack msgpack kini ketat (konsumsi penuh) — sampah CFB tidak bisa lagi
+  "berhasil" membajak mode dekripsi yang benar.
+- Ringkasan Dark Tunnel menampilkan **semua** field (bukan hanya yang cocok regex),
+  lengkap seperti `.nm`.
 
 ## Fitur
 
@@ -68,12 +90,12 @@ Hasil yang terbuka paksa ditandai badge `⚠ TERKUNCI → TERBUKA` di kartu hasi
 ## Build otomatis
 
 Push ke `main` memicu GitHub Actions: unit test sniffer dijalankan dulu, lalu APK release
-ditandatangani dan diterbitkan di halaman **Releases** (`v2.2.0-build.N`).
+ditandatangani dan diterbitkan di halaman **Releases** (`v2.3.0-build.N`).
 
 ## Kredit algoritma
 
 - `.hc`: [HCTools/hcdecryptor](https://github.com/HCTools/hcdecryptor) (GPL-3.0) dan port Kotlin [rroot4546-a11y/ConfigDecryptor](https://github.com/rroot4546-a11y/ConfigDecryptor)
-- `.dark`: port Kotlin rroot4546-a11y/ConfigDecryptor + referensi dekripsi AES-CFB + msgpack
+- `.dark`: rantai 3 lapis mengikuti [YumeeKunn/darktunnel-decrypt](https://github.com/YumeeKunn/darktunnel-decrypt) (referensi DarkTunnel 1.0.26) + port Kotlin rroot4546-a11y/ConfigDecryptor
 - `.ziv`: skema H1 (PBKDF2 + AES-GCM) dari implementasi terbuka InjectX
 - `.nm`: kunci NetMod dari [MahdiAbedi2000/NPV-to-V2ray](https://github.com/MahdiAbedi2000/NPV-to-V2ray)
 

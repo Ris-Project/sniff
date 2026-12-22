@@ -800,4 +800,195 @@ class SniffersTest {
         assertTrue(result.summary.any { it.first == "password" && it.second == "rahasia123" })
         assertTrue(result.summary.any { it.first == "sshaddress" && it.second == "5.6.7.8:22" })
     }
+
+    // ------------------------------------------------------------------
+    // Dark Tunnel — full 3-layer chain (reference layout)
+    // ------------------------------------------------------------------
+
+    private fun cfb128Encrypt(key: ByteArray, iv: ByteArray, plain: ByteArray): ByteArray {
+        val cipher = Cipher.getInstance("AES/CFB128/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(iv))
+        return cipher.doFinal(plain)
+    }
+
+    /**
+     * Builds a real Dark Tunnel file the way the app does:
+     * darktunnel://base64url(JSON) with encryptedLockedConfig ->
+     * AES-CFB128(KEY_256) -> msgpack {LockedAppConfig, EncryptedLockedConfig} ->
+     * AES-CFB128(KEY_192) -> msgpack {InjectConfig, SshConfig, V2RayConfig}
+     * with per-field AES-CFB128(KEY_192) encrypted PLAIN TEXT fields.
+     */
+    private fun buildDarkFile(
+        v2rayJson: String,
+        mode: String
+    ): ByteArray {
+        val encrypt = { key: ByteArray, plain: ByteArray ->
+            if (mode == "cfb128") cfb128Encrypt(key, DarkTunnelSniffer.IV, plain)
+            else cfb8Encrypt(key, DarkTunnelSniffer.IV, plain)
+        }
+
+        val payloadText = "GET http://serverku.example.com/ HTTP/1.1[crlf]Host: serverku.example.com[crlf][crlf]"
+        val inject = packMsgpack(linkedMapOf<Any, Any>(
+            "EncryptedPayload" to encrypt(DarkTunnelSniffer.KEY_192, payloadText.toByteArray(Charsets.UTF_8)),
+            "EncryptedMode" to encrypt(DarkTunnelSniffer.KEY_192, "ssh".toByteArray(Charsets.UTF_8))
+        ))
+        val ssh = packMsgpack(linkedMapOf<Any, Any>(
+            "EncryptedHost" to encrypt(DarkTunnelSniffer.KEY_192, "103.55.12.9".toByteArray(Charsets.UTF_8)),
+            "SSHPort" to 22L,
+            "EncryptedUser" to encrypt(DarkTunnelSniffer.KEY_192, "bidirect".toByteArray(Charsets.UTF_8)),
+            "EncryptedPass" to encrypt(DarkTunnelSniffer.KEY_192, "rahasia99".toByteArray(Charsets.UTF_8))
+        ))
+        val v2ray = packMsgpack(linkedMapOf<Any, Any>(
+            "EncryptedConfig" to encrypt(DarkTunnelSniffer.KEY_192, v2rayJson.toByteArray(Charsets.UTF_8))
+        ))
+        val layer2 = packMsgpack(linkedMapOf<Any, Any>(
+            "InjectConfig" to inject,
+            "SshConfig" to ssh,
+            "V2RayConfig" to v2ray
+        ))
+        val layer1 = packMsgpack(linkedMapOf<Any, Any>(
+            "LockedAppConfig" to packMsgpack(linkedMapOf<Any, Any>(
+                "VersionCode" to 32L,
+                "VersionName" to "1.0.26",
+                "TunnelType" to "v2ray",
+                "ExpiredAtTimestamp" to "1767225600"
+            )),
+            "EncryptedLockedConfig" to encrypt(DarkTunnelSniffer.KEY_192, layer2)
+        ))
+
+        val outerJson = "{\"name\":\"Config Siang\",\"type\":\"v2ray\",\"encryptedLockedConfig\":\"" +
+            Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(encrypt(DarkTunnelSniffer.KEY_256, layer1)) + "\"}"
+        val text = "darktunnel://" + Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(outerJson.toByteArray(Charsets.UTF_8))
+        return text.toByteArray(Charsets.UTF_8)
+    }
+
+    @Test
+    fun darkTunnel_textFields_completeUnpack_cfb128() {
+        val v2ray = "{\"outbounds\":[{\"settings\":{\"vnext\":[{" +
+            "\"address\":\"104.18.7.11\",\"port\":443," +
+            "\"users\":[{\"id\":\"b831381d-6324-4d53-ad4f-8cda48b30811\"}]}]}}]}"
+        val file = buildDarkFile(v2ray, "cfb128")
+        val result = SniffEngine.sniff(file, "config.dark")
+        assertTrue("dark harus terbuka: ${result.message}", result.ok)
+
+        // Layer-3 plain text fields must appear as TEXT, never as integers.
+        assertTrue(result.summary.any { it.first == "Payload" && it.second.startsWith("GET http://") })
+        assertEquals("ssh", result.summary.firstOrNull { it.first == "Mode" }?.second)
+        assertEquals("103.55.12.9", result.summary.firstOrNull { it.first == "Host" }?.second)
+        assertEquals("bidirect", result.summary.firstOrNull { it.first == "User" }?.second)
+        assertEquals("rahasia99", result.summary.firstOrNull { it.first == "Pass" }?.second)
+        assertEquals("22", result.summary.firstOrNull { it.first == "SSHPort" }?.second)
+
+        // Key names must lose the Encrypted prefix in the JSON output too.
+        assertFalse(result.prettyJson!!.contains("EncryptedPayload"))
+
+        // LockedAppConfig metadata is included.
+        assertTrue(result.prettyJson!!.contains("1.0.26"))
+        assertTrue(result.prettyJson!!.contains("v2ray"))
+
+        // V2Ray config JSON parsed completely with UUID visible.
+        assertTrue(result.prettyJson!!.contains("b831381d-6324-4d53-ad4f-8cda48b30811"))
+        assertTrue(result.prettyJson!!.contains("104.18.7.11"))
+    }
+
+    @Test
+    fun darkTunnel_cfb8Variant_stillOpens() {
+        val file = buildDarkFile(
+            "{\"log\":{\"level\":\"info\"},\"inbounds\":[],\"outbounds\":[]}",
+            "cfb8"
+        )
+        val result = SniffEngine.sniff(file, "lama.dark")
+        assertTrue("dark CFB8 harus terbuka: ${result.message}", result.ok)
+        assertTrue(result.summary.any { it.first == "Host" && it.second == "103.55.12.9" })
+    }
+
+    @Test
+    fun darkTunnel_v2rayTemplateVars_stillParsed() {
+        val withVar = "{\"outbounds\":[{\"port\":" + "\$PORT" + ",\"settings\":{\"vnext\":[]}}]}"
+        val file = buildDarkFile(withVar, "cfb128")
+        val result = SniffEngine.sniff(file, "template.dark")
+        assertTrue(result.ok)
+        // The $PORT placeholder must be visible instead of the JSON being dropped.
+        assertTrue(result.prettyJson!!.contains("\$PORT"))
+    }
+
+    // ------------------------------------------------------------------
+    // HTTP Custom — mojibake repair + honest error attribution
+    // ------------------------------------------------------------------
+
+    /** AES-ECB encrypt with NoPadding (input must be 16-aligned, zero-padded). */
+    private fun aesEcbEncryptNoPad(key: ByteArray, plain: ByteArray): ByteArray {
+        val cipher = Cipher.getInstance("AES/ECB/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"))
+        return cipher.doFinal(plain)
+    }
+
+    /** Re-encodes bytes the way a text channel does: Latin-1 chars saved as UTF-8. */
+    private fun doubleEncodeAsUtf8(data: ByteArray): ByteArray {
+        val sb = StringBuilder()
+        for (b in data) {
+            sb.appendCodePoint(b.toInt() and 0xff)
+        }
+        return sb.toString().toByteArray(Charsets.UTF_8)
+    }
+
+    @Test
+    fun httpCustom_mojibakeRepaired_sniffsRoundTrip() {
+        // New-style export: the raw AES blob is written as Latin-1 text that a
+        // text channel then re-saves as UTF-8 (the C2/C3 mojibake pattern seen
+        // in the user's failing file: HEX 2F C2 B7 C3 B6 ...).
+        val plain = "PAYLOAD[splitConfig]HOSTKU[splitConfig]false[splitConfig]false"
+        val padded = plain.toByteArray(Charsets.ISO_8859_1) +
+            ByteArray((16 - plain.length % 16) % 16)
+        val aesKey = Crypto.sha1("hc_reborn_4".toByteArray(Charsets.ISO_8859_1)).copyOfRange(0, 16)
+        val blob = aesEcbEncryptNoPad(aesKey, padded)
+        val mangled = doubleEncodeAsUtf8(blob)
+
+        val result = SniffEngine.sniff(mangled, "rusak.hc")
+        assertTrue("mojibake .hc harus terbuka: ${result.message}", result.ok)
+        assertTrue(result.formatName.startsWith("HTTP Custom"))
+        assertEquals("PAYLOAD", result.summary.firstOrNull { it.first == "payload" }?.second)
+        assertEquals("HOSTKU", result.summary.firstOrNull { it.first == "payloadProxyURL" }?.second)
+    }
+
+    @Test
+    fun httpCustom_textChannelMangledClassic_sniffsRoundTrip() {
+        // Classic CJK-obfuscated file whose UTF-16 chars were truncated to
+        // Latin-1 bytes and re-saved as UTF-8 — the lenient deobfuscation
+        // recovers the base64 from the low bytes.
+        val plain = "PAYLOADKU[splitConfig]ssh.server.com:22[splitConfig]false"
+        val aesKey = Crypto.sha1("hc_reborn_4".toByteArray(Charsets.ISO_8859_1)).copyOfRange(0, 16)
+        val blob = aesEcbEncryptNoPad(
+            aesKey,
+            plain.toByteArray(Charsets.ISO_8859_1) +
+                ByteArray((16 - plain.length % 16) % 16)
+        )
+        val b64 = Base64.getEncoder().encodeToString(blob)
+        val chars = CharArray(b64.length) { i ->
+            (b64[i].code xor HC_LEGACY_XOR[i % HC_LEGACY_XOR.size].code).toChar()
+        }
+        val latinBytes = ByteArray(chars.size) { i -> (chars[i].code and 0xff).toByte() }
+        val mangled = doubleEncodeAsUtf8(latinBytes)
+
+        val result = SniffEngine.sniff(mangled, "kiriman.hc")
+        assertTrue("file kirim-teks harus terbuka: ${result.message}", result.ok)
+        assertEquals("PAYLOADKU", result.summary.firstOrNull { it.first == "payload" }?.second)
+    }
+
+    @Test
+    fun hcFailure_errorIsAttributedToHcEngine_notBpf() {
+        // Binary garbage that no sniffer can open, presented as a .hc file.
+        val garbage = ByteArray(600) { i -> ((i * 31 + 7) % 256).toByte() }
+        val result = SniffEngine.sniff(garbage, "bener.hc")
+        assertFalse(result.ok)
+        val message = result.message ?: ""
+        val primary = message.substringBefore("\n\nSemua mesin dekripsi")
+        assertTrue("error utama harus menyebut HTTP Custom: $message", primary.contains("HTTP Custom"))
+        assertFalse(
+            "error utama tidak boleh salah tunjuk engine .bpf: $primary",
+            primary.contains(".bpf")
+        )
+    }
 }

@@ -9,6 +9,14 @@ import com.google.gson.JsonParser
  * order; unknown extensions simply try every sniffer until one succeeds. When
  * every decryptor fails, a last-resort plain-text/base64 pass runs so that
  * unencrypted configs are still displayed instead of an error.
+ *
+ * Two extra safeguards:
+ * 1. Files that were re-saved through a text channel (binary bytes written as
+ *    Latin-1 text and then UTF-8 encoded) are repaired and retried on every
+ *    sniffer, so mojibake configs still open.
+ * 2. The failure message is ALWAYS attributed to the sniffer matching the
+ *    file extension — a failing .hc file never again reports the .bpf engine
+ *    error that used to confuse users.
  */
 object SniffEngine {
 
@@ -62,35 +70,75 @@ object SniffEngine {
 
     fun sniff(bytes: ByteArray, fileName: String): SniffOutcome {
         val ext = fileName.substringAfterLast('.', "").lowercase()
-
-        var lastMessage = "Format file tidak didukung."
         val order = orderFor(ext)
-        val tried = mutableSetOf<String>()
-        for (which in order) {
-            if (!tried.add(which)) continue
-            val handler = allSniffers().firstOrNull { it.first == which }?.second ?: continue
-            try {
-                return handler(bytes, fileName)
-            } catch (e: DecryptionException) {
-                lastMessage = e.message ?: lastMessage
-            } catch (e: Exception) {
-                lastMessage = e.message ?: lastMessage
+
+        val attempts = buildList {
+            add(bytes)
+            repairMojibake(bytes)?.let { repaired ->
+                if (!repaired.contentEquals(bytes)) add(repaired)
             }
         }
 
-        // Last resort: maybe the file is simply not encrypted.
-        sniffPlain(bytes, fileName)?.let { return it }
+        var primaryError: String? = null
+        val tried = linkedSetOf<String>()
+        for ((attemptIndex, candidate) in attempts.withIndex()) {
+            val triedThisPass = linkedSetOf<String>()
+            for (which in order) {
+                if (!triedThisPass.add(which)) continue
+                tried.add(which)
+                val handler = allSniffers().firstOrNull { it.first == which }?.second ?: continue
+                try {
+                    return handler(candidate, fileName)
+                } catch (e: DecryptionException) {
+                    if (attemptIndex == 0 && primaryError == null) primaryError = e.message
+                } catch (e: Exception) {
+                    if (attemptIndex == 0 && primaryError == null) primaryError = e.message
+                }
+            }
 
+            // Last resort: maybe the file is simply not encrypted.
+            sniffPlain(candidate, fileName)?.let { return it }
+        }
+
+        val repairNote = if (attempts.size > 1) {
+            "\n\nFile juga sudah dicoba lagi setelah perbaikan encoding (mojibake) — hasilnya sama."
+        } else ""
         return SniffOutcome(
             ok = false,
             formatName = "Tidak dikenali",
             fileName = fileName,
             sizeBytes = bytes.size,
-            message = "$lastMessage\n\nFormat yang didukung: .hc (lama + HCX1/HCCFG), .ehi, .dark, " +
+            message = (primaryError ?: "Format file tidak didukung.") +
+                "\n\nSemua mesin dekripsi sudah dicoba satu per satu: " +
+                tried.joinToString(", ") +
+                repairNote +
+                "\n\nFormat yang didukung: .hc (lama + HCX1/HCCFG), .ehi, .dark, " +
                 ".ziv, .nm, .hat, .tls, .v2box, .slip, .bpf. File mungkin dibuat app versi " +
                 "lebih baru, diproteksi password/HWID, atau format lain lagi.",
             rawPreview = Crypto.rawPreview(bytes)
         )
+    }
+
+    /**
+     * Repairs a double-encoded file: binary bytes saved as Latin-1 text and
+     * then UTF-8 encoded (the classic C2/C3 mojibake pattern that appears when
+     * a config is sent as text instead of as a file). Returns null when the
+     * bytes are not that pattern, so normal configs are never touched.
+     */
+    internal fun repairMojibake(bytes: ByteArray): ByteArray? {
+        val text = Crypto.utf8OrNull(bytes) ?: return null
+        if (text.isEmpty()) return null
+        var high = 0
+        val out = ByteArray(text.length)
+        for ((index, ch) in text.withIndex()) {
+            val code = ch.code
+            if (code > 0xFF) return null // real CJK/Unicode text, not mojibake
+            if (code >= 0x80) high++
+            out[index] = code.toByte()
+        }
+        // A repair is only meaningful when the text actually carries Latin-1 range chars.
+        if (high < text.length / 4) return null
+        return out
     }
 
     /**
