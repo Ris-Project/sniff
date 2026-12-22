@@ -1,0 +1,15 @@
+name = "sniff"
+main = "src/worker.js"
+compatibility_date = "2025-01-15"
+compatibility_flags = ["nodejs_compat"]
+
+[triggers]
+crons = ["*/10 * * * *"]
+
+[vars]
+ADMIN_ID = "7545471466"
+WORKER_URL = "https://sniff.jsiwjsushehsuwhabwhsus.workers.dev"
+
+# Secret yang harus diset (otomatis oleh deploy workflow dari GitHub Secrets):
+#   npx wrangler secret put BOT_TOKEN
+#   npx wrangler secret put WEBHOOK_SECRET
