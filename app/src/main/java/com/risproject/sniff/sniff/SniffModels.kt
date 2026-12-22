@@ -5,7 +5,7 @@ data class SniffOutcome(
     val ok: Boolean,
     val formatName: String,
     val fileName: String,
-    val sizeBytes: Long,
+    val sizeBytes: Int,
     val keyInfo: String? = null,
     val summary: List<Pair<String, String>> = emptyList(),
     val prettyJson: String? = null,

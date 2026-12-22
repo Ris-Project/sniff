@@ -110,6 +110,7 @@ internal object MessagePackCodec {
             normalizedKey to toKotlin(child)
         }
         org.msgpack.value.ValueType.EXTENSION -> value.asExtensionValue().data
+        else -> null
     }
 }
 
