@@ -190,6 +190,23 @@ class SniffersTest {
 
     @Test
     fun httpCustomHccfg_sniffsRoundTrip() {
+        val file = buildHccfgFile(schema = 7, hJson = "0", schedule = "n7")
+
+        val result = SniffEngine.sniff(file, "config.hc")
+        assertTrue(result.ok)
+        assertTrue(result.prettyJson!!.contains("\"v\": \"hello\""))
+        assertTrue(result.prettyJson!!.contains("host: 1.2.3.4"))
+        assertTrue(result.prettyJson!!.contains("port: 22"))
+        // Complete summary: rows must be prebuilt from the decrypted sections.
+        assertTrue(result.summary.any { it.first == "host" && it.second == "1.2.3.4" })
+        assertTrue(result.summary.any { it.first == "username" && it.second == "u" })
+    }
+
+    /**
+     * Builds a full HCCFG file with the given schema / h (lock flag) /
+     * schedule, encrypted with the exact derivation the app uses.
+     */
+    private fun buildHccfgFile(schema: Int, hJson: String, schedule: String): ByteArray {
         val gkey = ByteArray(32) { 0x42 }
         val version = "test"
         val fieldCsv = "ssh"
@@ -202,7 +219,7 @@ class SniffersTest {
             HttpCustomXSniffer.SEAL_KEY,
             byteArrayOf(0xd3.toByte()) + HttpCustomXSniffer.SEAL_INFO.copyOfRange(0, 32) + header
         )
-        val appCfg = "app-config|n7|${HttpCustomXSniffer.HC_APP_ID}|1|$fieldCsv|$version"
+        val appCfg = "app-config|$schedule|${HttpCustomXSniffer.HC_APP_ID}|1|$fieldCsv|$version"
         val g = Crypto.hkdfSha256(headerKey, gkey, appCfg.toByteArray(Charsets.UTF_8), 32)
 
         val meta = "{\"g\":{\"v\":\"hello\"}}".toByteArray(Charsets.UTF_8)
@@ -223,21 +240,55 @@ class SniffersTest {
         val secSalt = ByteArray(24) { 0x22 }
         val secCt = ChaCha.xChaCha20Xor(g, secSalt, sec.toByteArray()) + ByteArray(16)
 
-        val envJson = ("{\"a\":\"HCCFG\",\"b\":7,\"c\":\"s1\",\"d\":\"h1\",\"e\":\"n7\"," +
-            "\"f\":[\"ssh\"],\"g\":\"" + Crypto.hexEncode(gkey) + "\",\"h\":0," +
+        val envJson = ("{\"a\":\"HCCFG\",\"b\":$schema,\"c\":\"s1\",\"d\":\"h1\",\"e\":\"$schedule\"," +
+            "\"f\":[\"ssh\"],\"g\":\"" + Crypto.hexEncode(gkey) + "\",\"h\":$hJson," +
             "\"i\":{\"a\":\"m\",\"b\":\"" + Crypto.hexEncode(metaSalt) + "\",\"c\":\"" +
             Crypto.hexEncode(metaCt) + "\"}," +
             "\"j\":[{\"a\":\"s0\",\"b\":\"" + Crypto.hexEncode(secSalt) + "\",\"c\":\"" +
             Crypto.hexEncode(secCt) + "\"}],\"n\":\"$version\"}").toByteArray(Charsets.UTF_8)
         val outerSalt = ByteArray(24) { 0x33 }
         val outerCt = ChaCha.xChaCha20Xor(HttpCustomXSniffer.STATIC_KEY, outerSalt, envJson)
-        val file = outerSalt + outerCt + ByteArray(16)
+        return outerSalt + outerCt + ByteArray(16)
+    }
 
-        val result = SniffEngine.sniff(file, "config.hc")
-        assertTrue(result.ok)
+    // ------------------------------------------------------------------
+    // UNLOCK: locked HCCFG files must be force-opened, not refused
+    // ------------------------------------------------------------------
+
+    @Test
+    fun httpCustomHccfg_passwordLocked_forcedOpen() {
+        val file = buildHccfgFile(schema = 7, hJson = "\"1\"", schedule = "n7")
+        val result = SniffEngine.sniff(file, "locked-password.hc")
+        assertTrue("file ber-password harus terbuka", result.ok)
+        assertTrue(result.formatName.contains("dibuka paksa"))
+        assertTrue(result.keyInfo!!.contains("dibuka paksa"))
         assertTrue(result.prettyJson!!.contains("\"v\": \"hello\""))
+        assertTrue(result.summary.any { it.first == "host" && it.second == "1.2.3.4" })
+    }
+
+    @Test
+    fun httpCustomHccfg_hwidLocked_n2_forcedOpen() {
+        val file = buildHccfgFile(schema = 2, hJson = "0", schedule = "n2")
+        val result = SniffEngine.sniff(file, "locked-hwid.hc")
+        assertTrue("file terkunci HWID harus terbuka", result.ok)
+        assertTrue(result.formatName.contains("dibuka paksa"))
         assertTrue(result.prettyJson!!.contains("host: 1.2.3.4"))
-        assertTrue(result.prettyJson!!.contains("port: 22"))
+    }
+
+    @Test
+    fun httpCustomHccfg_hwidLocked_n8_booleanH_forcedOpen() {
+        val file = buildHccfgFile(schema = 5, hJson = "true", schedule = "n8")
+        val result = SniffEngine.sniff(file, "locked-hwid-n8.hc")
+        assertTrue("file terkunci HWID n8 harus terbuka", result.ok)
+        assertTrue(result.formatName.contains("dibuka paksa"))
+    }
+
+    @Test
+    fun httpCustomHccfg_schema1_nowAttempted() {
+        val file = buildHccfgFile(schema = 1, hJson = "0", schedule = "n7")
+        val result = SniffEngine.sniff(file, "schema1.hc")
+        assertTrue("schema 1 harus dicoba, bukan langsung ditolak", result.ok)
+        assertTrue(result.prettyJson!!.contains("\"v\": \"hello\""))
     }
 
     // ------------------------------------------------------------------
@@ -442,6 +493,31 @@ class SniffersTest {
         assertTrue(result.ok)
         assertTrue(result.prettyJson!!.contains("v.example.com"))
         assertTrue(result.prettyJson!!.contains("Test 1"))
+    }
+
+    /**
+     * UNLOCK: an export flagged isPasswordProtected=true that was actually
+     * encrypted with the static key must still open (lock flag ignored).
+     */
+    @Test
+    fun v2box_passwordFlagButStaticKey_stillOpens() {
+        val key = "V2BoxEncryptionKey2026_Secret!#%".toByteArray(Charsets.ISO_8859_1)
+        val nonce = ByteArray(12) { 0x05 }
+        val payload = "{\"configs\":[{\"configType\":\"vless\",\"remarks\":\"Locked 1\"," +
+            "\"server\":" + "\"v.example.com\",\"serverPort\":\"443\"}],\"raws\":{}}"
+        val ct = aesGcmEncrypt(key, nonce, payload.toByteArray(Charsets.UTF_8))
+        val ciphertext = ct.copyOfRange(0, ct.size - 16)
+        val tag = ct.copyOfRange(ct.size - 16, ct.size)
+        val enc = Base64.getEncoder()
+        val file = ("{\"version\":1,\"magic\":\"v2box_export\",\"isPasswordProtected\":true," +
+            "\"ciphertext\":\"" + enc.encodeToString(ciphertext) + "\"," +
+            "\"nonce\":\"" + enc.encodeToString(nonce) + "\"," +
+            "\"tag\":\"" + enc.encodeToString(tag) + "\"}").toByteArray(Charsets.UTF_8)
+
+        val result = SniffEngine.sniff(file, "locked.v2box")
+        assertTrue("flag password dengan kunci statis harus tetap terbuka", result.ok)
+        assertTrue(result.prettyJson!!.contains("v.example.com"))
+        assertTrue(result.prettyJson!!.contains("Locked 1"))
     }
 
     // ------------------------------------------------------------------

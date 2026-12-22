@@ -105,7 +105,7 @@ class SlipNetSniffer {
             fileName = fileName,
             sizeBytes = bytes.size,
             keyInfo = keyInfo,
-            summary = rows.take(14),
+            summary = rows,
             prettyJson = pretty
         )
     }

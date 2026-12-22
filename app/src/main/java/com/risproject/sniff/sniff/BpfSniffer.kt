@@ -118,7 +118,7 @@ class BpfSniffer {
         val summary = mutableListOf<Pair<String, String>>()
         summary.add("name" to name)
         summary.add("type" to typeLabel)
-        SniffEngine.interestingRows(config).take(12).forEach { summary.add(it) }
+        SniffEngine.interestingRows(config).take(40).forEach { summary.add(it) }
 
         return SniffOutcome(
             ok = true,

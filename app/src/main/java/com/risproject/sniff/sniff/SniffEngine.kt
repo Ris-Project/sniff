@@ -161,9 +161,9 @@ object SniffEngine {
         // 3. key: value / key = value style config text (HTTP Injector style)
         val kvLines = KEY_VALUE_LINE.findAll(trimmed).toList()
         if (kvLines.size >= 2) {
-            val rows = kvLines.take(14).map { match ->
+            val rows = kvLines.take(60).map { match ->
                 val key = match.groupValues[1].trim().lowercase().replace(' ', '_')
-                key to match.groupValues[2].trim().take(400)
+                key to match.groupValues[2].trim().take(4000)
             }
             val label =
                 if (base64Wrapped) "Base64 → teks config (tanpa enkripsi)" else "Teks config (tidak terenkripsi)"
@@ -257,7 +257,7 @@ object SniffEngine {
             val uniqueKey = if (doc.containsKey(key)) "$key (2)" else key
             doc[uniqueKey] = value
         }
-        doc["content"] = fullText.take(6000)
+        doc["content"] = fullText.take(20000)
         val pretty = try {
             gson.toJson(doc)
         } catch (_: Exception) {
@@ -277,8 +277,9 @@ object SniffEngine {
     /**
      * Flattens a JSON document into ordered rows and keeps only the keys that
      * look interesting (payload, host, port, user, password, ...).
+     * Complete by default: up to 200 rows so nothing is cut off.
      */
-    fun interestingRows(json: String, limit: Int = 14): List<Pair<String, String>> {
+    fun interestingRows(json: String, limit: Int = 200): List<Pair<String, String>> {
         val rows = flattenJson(json)
         return rows.filter { (key, value) -> value.isNotBlank() && INTERESTING.containsMatchIn(key) }
             .let { if (it.size > limit) it.take(limit) else it }

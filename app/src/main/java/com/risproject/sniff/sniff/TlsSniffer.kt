@@ -173,7 +173,7 @@ class TlsSniffer {
             fileName = fileName,
             sizeBytes = bytes.size,
             keyInfo = "AES-256-GCM nonce 36 byte (kunci app #$keyIndex)",
-            summary = summary.take(14),
+            summary = summary,
             prettyJson = pretty
         )
     }

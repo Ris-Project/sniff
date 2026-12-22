@@ -1,6 +1,6 @@
 # Sniff Config
 
-APK Android untuk mengintip isi file config tunnel terkunci, langsung dari HP, tanpa membuka aplikasi tunnel-nya.
+APK Android untuk membuka paksa file config tunnel terkunci, langsung dari HP, tanpa membuka aplikasi tunnel-nya. v2.2.0: **file terkunci dibuka paksa**, **hasil tampil lengkap**, **tampilan premium**.
 
 **Format yang didukung:**
 
@@ -23,29 +23,52 @@ link tunnel `vmess://`, `vless://`, `trojan://`, `ss://`, `ssr://`, `ssh://`,
 link di-parse per field (address, port, uuid/password, SNI, network, path, name).
 File biner terenkripsi yang tidak dikenal **tidak lagi ditampilkan sebagai
 "Teks config" berisi mojibake**; sekarang muncul pesan error yang jelas plus
-pratinjau hex. File yang diproteksi **password/HWID** dilaporkan dengan pesan jelas.
+pratinjau hex.
+
+## Buka paksa (unlock)
+
+File yang ditandai **terkunci** tidak lagi langsung ditolak — app mencoba membukanya
+paksa karena kunci turunan (HMAC + HKDF) **tidak bergantung pada password/HWID**:
+
+- HTTP Custom **HCCFG diproteksi password** (`h=1/true`) → dibuka paksa
+- HTTP Custom **HCCFG terkunci HWID** (schedule `n2`/`n8`) → dibuka paksa
+- HTTP Custom **HCCFG schema 1** → dicoba, bukan ditolak
+- V2Box export ber-flag `isPasswordProtected` yang sebenarnya memakai kunci statis → tetap dibuka
+- Bagian yang benar-benar gagal didekripsi dilaporkan per section, sisanya tetap tampil
+
+Hasil yang terbuka paksa ditandai badge `⚠ TERKUNCI → TERBUKA` di kartu hasil.
+
+## Hasil lengkap
+
+- Semua field ringkasan tampil (tidak lagi dibatasi 14 baris)
+- Nilai field hingga 4000 karakter per baris, konten teks hingga 20000 karakter
+- JSON hasil dekripsi tampil **penuh** (scrollable), tanpa pemotongan 6000 karakter
+- Ringkasan HCCFG kini dirakit langsung dari section yang didekripsi (JSON + HPC1)
 
 ## Fitur
 
 - Pilih file dari penyimpanan, atau kirim/buka file dari file manager (share/VIEW intent)
-- Ringkasan otomatis: payload, host, port, user, password, SNI, masa aktif, dll.
-- Tampilan hasil premium: badge status, tabel field monospace, blok JSON, teks bisa di-select
+- Ringkasan otomatis lengkap: payload, host, port, user, password, SNI, masa aktif, dll.
+- **Tampilan premium**: header gradient + badge logo, kartu border gradient, badge status
+  `TERBUKA` / `TERKUNCI → TERBUKA`, panel kode monospace, tombol gradient Telegram/WA
 - Bagikan langsung ke **Telegram** / **WhatsApp** (tombol khusus) — hasil dibungkus blok
   kode ` ``` ` sehingga tampil rapi monospace dan bisa **disalin sekali tap** di Telegram/WA
 - Tombol salin: SALIN HASIL (format siap tempel) dan SALIN JSON (raw)
 - JSON hasil dekripsi lengkap + tombol salin & bagikan
 - Berjalan 100% offline; tidak ada byte config yang dikirim ke mana pun
-- Tema gelap, semua teks tebal
+- Tema gelap premium, semua teks tebal
 
 ## Keterbatasan (jujur)
 
 - Kunci di atas adalah kunci app yang **dikenal saat ini**. Kalau pembuat config memakai versi app dengan kunci baru, file gagal dibuka — app menampilkan pesan + pratinjau hex untuk investigasi manual.
+- File yang benar-benar dienkripsi dengan password pembuat (SlipNet `bundle-enc`, V2Box dengan kunci password asli) tetap tidak bisa dibuka tanpa passwordnya — dilaporkan dengan pesan yang jelas.
 - `.dark` yang **tidak dikunci** (json terbuka) tetap ditampilkan apa adanya.
 - Format `.nm` berbasis link `nm-*://` juga didukung.
 
 ## Build otomatis
 
-Push ke `main` memicu GitHub Actions: APK release ditandatangani dan diterbitkan di halaman **Releases** (`v1.0.0-build.N`).
+Push ke `main` memicu GitHub Actions: unit test sniffer dijalankan dulu, lalu APK release
+ditandatangani dan diterbitkan di halaman **Releases** (`v2.2.0-build.N`).
 
 ## Kredit algoritma
 

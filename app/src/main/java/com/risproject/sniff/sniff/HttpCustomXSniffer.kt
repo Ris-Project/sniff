@@ -15,9 +15,12 @@ import com.google.gson.JsonParser
  *    either carries an AES-ECB "content" blob protected by an RST key, or
  *    hex ChaCha fields (xy/uv) for the modern config layout.
  * 2. HCCFG envelope: first 24 bytes are the XChaCha20 nonce, last 16 bytes
- *    are unused; the middle decrypts to a JSON envelope. Schema 2/5/7 with
- *    the n7 schedule is derived through HMAC-SHA256 + HKDF-SHA256.
- * 3. Password protected / HWID locked files fail with a specific message.
+ *    are unused; the middle decrypts to a JSON envelope. Any schema/schedule
+ *    is attempted: the key is derived through HMAC-SHA256 + HKDF-SHA256 and
+ *    does NOT depend on the password/HWID flag, so password-locked (h=1),
+ *    HWID-locked (n2/n8) and schema 1 files are force-opened instead of
+ *    refused. Only sections that genuinely fail to decrypt are reported.
+ * 3. A file whose sections all fail to decrypt gets a clear error message.
  */
 class HttpCustomXSniffer {
 
@@ -73,10 +76,13 @@ class HttpCustomXSniffer {
         if (ordinary != null) return outcome(fileName, bytes, ordinary, "HCX1 (ChaCha20)")
 
         try {
-            val text = decodeHccfg(bytes)
-            return outcome(fileName, bytes, text, "HCCFG envelope (XChaCha20 + HKDF)")
-        } catch (e: HCUserError) {
-            throw DecryptionException(e.message ?: "File HTTP Custom terlindungi")
+            val hccfg = decodeHccfg(bytes)
+            return outcome(
+                fileName, bytes, hccfg.text,
+                "HCCFG envelope (XChaCha20 + HKDF)",
+                lockNote = hccfg.lockNote,
+                prebuiltSummary = hccfg.summary
+            )
         } catch (_: Exception) {
             // fall through to the generic failure below
         }
@@ -86,26 +92,35 @@ class HttpCustomXSniffer {
         )
     }
 
-    private class HCUserError(message: String) : Exception(message)
+    /** Full HCCFG result: formatted text, optional lock note, ready-made summary rows. */
+    private data class HccfgResult(
+        val text: String,
+        val lockNote: String?,
+        val summary: List<Pair<String, String>>
+    )
 
     private fun outcome(
         fileName: String,
         bytes: ByteArray,
         text: String,
-        formatLabel: String
+        formatLabel: String,
+        lockNote: String? = null,
+        prebuiltSummary: List<Pair<String, String>>? = null
     ): SniffOutcome {
         val trimmed = text.trim()
-        val summary: List<Pair<String, String>> = if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-            SniffEngine.interestingRows(trimmed)
-        } else {
-            LINE_ONLY_REGEX.findAll(trimmed).take(14).map { it.groupValues[1] to it.groupValues[2] }.toList()
-        }
+        val summary: List<Pair<String, String>> = prebuiltSummary?.takeIf { it.isNotEmpty() }
+            ?: if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+                SniffEngine.interestingRows(trimmed)
+            } else {
+                LINE_ONLY_REGEX.findAll(trimmed).map { it.groupValues[1] to it.groupValues[2] }.toList()
+            }
+        val lockSuffix = lockNote?.let { " • $it" } ?: ""
         return SniffOutcome(
             ok = true,
-            formatName = "HTTP Custom baru ($formatLabel)",
+            formatName = "HTTP Custom baru ($formatLabel)$lockSuffix",
             fileName = fileName,
             sizeBytes = bytes.size,
-            keyInfo = "HCX1/HCCFG: ChaCha20 + HMAC + HKDF (kunci statis app)",
+            keyInfo = "HCX1/HCCFG: ChaCha20 + HMAC + HKDF (kunci statis app)$lockSuffix",
             summary = summary,
             prettyJson = trimmed
         )
@@ -315,7 +330,7 @@ class HttpCustomXSniffer {
     // HCCFG envelope layout
     // ------------------------------------------------------------------
 
-    private fun decodeHccfg(data: ByteArray): String {
+    private fun decodeHccfg(data: ByteArray): HccfgResult {
         val candidates = mutableListOf(data)
         val latin = latin1(data)
         if (!latin.contentEquals(data)) candidates.add(latin)
@@ -342,35 +357,34 @@ class HttpCustomXSniffer {
         throw DecryptionException("Tidak ada envelope HCCFG")
     }
 
-    private fun openHccfg(env: JsonObject): String {
+    /**
+     * Force-open path. The HCCFG key derivation (HMAC-SHA256 + HKDF-SHA256)
+     * never involves the creator's password or the original device, so the
+     * password/HWID flags do not change the keys: every locked file is still
+     * attempted and only reported as locked when its sections truly fail.
+     */
+    private fun openHccfg(env: JsonObject): HccfgResult {
         val schema = env.get("b")?.takeIf { it.isJsonPrimitive }?.asJsonPrimitive?.asInt
             ?: throw DecryptionException("HCCFG tanpa schema")
         val schedule = env.stringOrNull("e") ?: ""
 
-        if (schema == 1) {
-            throw HCUserError("HCCFG schema 1 (XChaCha20/HKDF) belum didukung sniffer ini.")
-        }
-        if (schema != 2 && schema != 5 && schema != 7) {
-            throw DecryptionException("Schema HCCFG $schema tidak didukung.")
-        }
+        // ---- lock detection (attempted, not refused) ----
+        val lockReasons = mutableListOf<String>()
         val protectedValue = env.get("h")
         if (protectedValue != null && protectedValue.isJsonPrimitive) {
-            val raw = protectedValue.asJsonPrimitive.asString.trim()
+            val raw = try {
+                protectedValue.asJsonPrimitive.asString.trim()
+            } catch (_: Exception) {
+                protectedValue.asJsonPrimitive.toString().trim()
+            }
             if (raw == "1" || raw.equals("true", ignoreCase = true)) {
-                throw HCUserError(
-                    "File ini diproteksi password (schema $schema, schedule $schedule). " +
-                        "File ber-password tidak bisa dibuka tanpa passwordnya."
-                )
+                lockReasons.add("password")
             }
         }
-        if (schedule == "n2" || schedule == "n8") {
-            throw HCUserError(
-                "File ini terkunci HWID (schedule $schedule) dan hanya bisa dibuka di perangkat aslinya."
-            )
-        }
-        if (schedule != "n7") {
-            throw DecryptionException("Schedule HCCFG \"$schedule\" tidak didukung.")
-        }
+        if (schedule == "n2" || schedule == "n8") lockReasons.add("HWID")
+        if (schema == 1) lockReasons.add("schema 1")
+        val lockNote = if (lockReasons.isEmpty()) null
+        else "terkunci ${lockReasons.joinToString("+")} — dibuka paksa"
 
         val gkey = try {
             Crypto.hexDecode(env.stringOrNull("g") ?: "")
@@ -414,14 +428,21 @@ class HttpCustomXSniffer {
         val g = Crypto.hkdfSha256(headerKey, gkey, appCfg.toByteArray(Charsets.UTF_8), 32)
 
         val parts = mutableListOf<String>()
+        val summaryRows = mutableListOf<Pair<String, String>>()
+        var opened = 0
         val main = env.getAsJsonObject("i")
         if (main != null) {
             val meta = try {
                 openItem(main, g)
             } catch (e: Exception) {
-                throw DecryptionException("main config: ${e.message}")
+                parts.add("$MARKER_LINE main config: ${e.message}")
+                null
             }
-            parts.add(formatSection("main config", meta))
+            if (meta != null) {
+                opened++
+                parts.add(formatSection("main config", meta))
+                collectSummary(meta, summaryRows)
+            }
         }
         env.getAsJsonArray("j")?.forEach { element ->
             if (element.isJsonObject) {
@@ -433,11 +454,36 @@ class HttpCustomXSniffer {
                     parts.add("$MARKER_LINE section $label: ${e.message}")
                     return@forEach
                 }
+                opened++
                 parts.add(formatSection("section $label", plain))
+                collectSummary(plain, summaryRows)
             }
         }
-        if (parts.isEmpty()) throw DecryptionException("Tidak ada section HCCFG")
-        return parts.joinToString("\n\n")
+        if (opened == 0) {
+            val why = if (lockReasons.isEmpty()) ""
+            else " — file terkunci (${lockReasons.joinToString(", ")}) dan upaya " +
+                "buka paksa gagal (kunci turunan tidak cocok)"
+            throw DecryptionException("Semua section HCCFG gagal dibuka$why.")
+        }
+        return HccfgResult(parts.joinToString("\n\n"), lockNote, summaryRows)
+    }
+
+    /** Adds ready-made summary rows from one decrypted section (JSON or key:value text). */
+    private fun collectSummary(plain: ByteArray, rows: MutableList<Pair<String, String>>) {
+        val text = Crypto.utf8OrNull(plain) ?: return
+        val trimmed = text.trim()
+        if (trimmed.startsWith("{")) {
+            try {
+                JsonParser.parseString(trimmed)
+                SniffEngine.interestingRows(trimmed).forEach { rows.add(it) }
+                return
+            } catch (_: Exception) {
+                // not JSON after all — fall through to the line parser
+            }
+        }
+        LINE_ONLY_REGEX.findAll(trimmed).forEach {
+            rows.add(it.groupValues[1] to it.groupValues[2].take(2000))
+        }
     }
 
     private fun openItem(item: JsonObject, key: ByteArray): ByteArray {

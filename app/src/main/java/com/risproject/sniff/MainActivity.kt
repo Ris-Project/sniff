@@ -14,8 +14,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,12 +33,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -55,10 +54,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -68,10 +67,40 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+// ---------------------------------------------------------------------------
+// Premium palette
+// ---------------------------------------------------------------------------
+
+private val AccentCyan = Color(0xFF0AF3FD)
+private val AccentBlue = Color(0xFF2E6BFF)
+private val AccentPurple = Color(0xFF7C5CFF)
 private val SuccessGreen = Color(0xFF34D399)
+private val WarnAmber = Color(0xFFFFB74D)
 private val CodeBg = Color(0xFF05080B)
+private val CardBg = Color(0xFF0C121A)
+private val PanelBg = Color(0xFF111823)
 private val TelegramBlue = Color(0xFF2AABEE)
 private val WhatsAppGreen = Color(0xFF25D366)
+
+private val GradientAccent = Brush.linearGradient(
+    listOf(AccentCyan, AccentBlue, AccentPurple)
+)
+private val GradientCardBorder = Brush.linearGradient(
+    listOf(
+        AccentCyan.copy(alpha = 0.55f),
+        AccentBlue.copy(alpha = 0.22f),
+        AccentPurple.copy(alpha = 0.55f)
+    )
+)
+private val GradientPage = Brush.verticalGradient(
+    listOf(Color(0xFF0A1422), Color(0xFF04070D), Color(0xFF000000))
+)
+private val GradientTelegram = Brush.horizontalGradient(
+    listOf(Color(0xFF2AABEE), Color(0xFF1B87BC))
+)
+private val GradientWhatsApp = Brush.horizontalGradient(
+    listOf(Color(0xFF25D366), Color(0xFF128C7E))
+)
 
 class MainActivity : ComponentActivity() {
 
@@ -118,19 +147,19 @@ private val BoldTypography: androidx.compose.material3.Typography = run {
 }
 
 private val SniffColors = darkColorScheme(
-    primary = Color(0xFF0AF3FD),
+    primary = AccentCyan,
     onPrimary = Color(0xFF00202B),
     secondary = Color(0xFF8AB4F8),
     onSecondary = Color(0xFF00204A),
     background = Color(0xFF000000),
     onBackground = Color(0xFFFFFFFF),
-    surface = Color(0xFF0B0F14),
+    surface = CardBg,
     onSurface = Color(0xFFFFFFFF),
-    surfaceContainer = Color(0xFF11161C),
-    surfaceContainerHigh = Color(0xFF161C24),
+    surfaceContainer = CardBg,
+    surfaceContainerHigh = PanelBg,
     onSurfaceVariant = Color(0xFFB8C9DA),
     outline = Color(0xFF3A4A5C),
-    outlineVariant = Color(0xFF2A3642),
+    outlineVariant = Color(0xFF243140),
     error = Color(0xFFFFB4AB)
 )
 
@@ -145,6 +174,107 @@ private fun SniffTheme(content: @Composable () -> Unit) {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Premium building blocks
+// ---------------------------------------------------------------------------
+
+/** Card with premium gradient border. */
+@Composable
+private fun PremiumCard(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(CardBg, RoundedCornerShape(18.dp))
+            .border(1.dp, GradientCardBorder, RoundedCornerShape(18.dp))
+            .padding(16.dp),
+        content = content
+    )
+}
+
+/** Solid pill chip. */
+@Composable
+private fun PillChip(text: String, fg: Color, bg: Color) {
+    Surface(shape = RoundedCornerShape(10.dp), color = bg) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = fg,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+        )
+    }
+}
+
+/** Gradient filled button (Box based, full control of the brush). */
+@Composable
+private fun GradientButton(
+    label: String,
+    brush: Brush,
+    contentColor: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .height(46.dp)
+            .background(brush, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = contentColor,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun FormatChip(label: String) {
+    Box(
+        modifier = Modifier
+            .background(AccentCyan.copy(alpha = 0.10f), RoundedCornerShape(9.dp))
+            .border(1.dp, AccentCyan.copy(alpha = 0.35f), RoundedCornerShape(9.dp))
+            .padding(horizontal = 10.dp, vertical = 5.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = AccentCyan
+        )
+    }
+}
+
+@Composable
+private fun SectionHeader(title: String, trailing: String? = null) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .size(width = 4.dp, height = 14.dp)
+                .background(GradientAccent, RoundedCornerShape(2.dp))
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (trailing != null) {
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = trailing,
+                style = MaterialTheme.typography.labelSmall,
+                color = AccentCyan
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Screen
+// ---------------------------------------------------------------------------
 
 @Composable
 private fun SniffScreen(intentState: MutableState<Intent?>) {
@@ -205,90 +335,134 @@ private fun SniffScreen(intentState: MutableState<Intent?>) {
         if (uri != null) readAndSniff(uri)
     }
 
-    Scaffold(containerColor = Color.Black) { padding ->
+    Scaffold(containerColor = Color.Transparent) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black)
+                .background(GradientPage)
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 20.dp)
         ) {
-            Text(
-                text = "SNIFF CONFIG",
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.primary,
-                letterSpacing = 2.sp
+            // ---------------- Hero header ----------------
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .background(GradientAccent, RoundedCornerShape(16.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "SC",
+                        color = Color(0xFF01121A),
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "SNIFF CONFIG",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = AccentCyan,
+                        letterSpacing = 2.sp
+                    )
+                    Text(
+                        text = "Ris-Project • Premium Config Sniffer",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color.Transparent,
+                    modifier = Modifier.border(1.dp, GradientCardBorder, RoundedCornerShape(10.dp))
+                ) {
+                    Text(
+                        text = "PRO v2.2",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = AccentCyan,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .background(GradientAccent, RoundedCornerShape(2.dp))
             )
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(12.dp))
             Text(
-                text = "Intip isi config terkunci tanpa buka aplikasi tunnel: payload, host, user, password, dan lainnya.",
+                text = "Buka paksa config terkunci tanpa buka aplikasi tunnel: payload, host, " +
+                    "user, password, UUID, masa aktif — semua field tampil lengkap.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "Didukung: HTTP Custom (lama + HCX1/HCCFG), HTTP Injector, Dark Tunnel, ZIVPN, NetMod, HA Tunnel, TLS Tunnel, V2Box, SlipNet, sing-box, link vmess/vless/trojan/ss.",
-                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(18.dp))
 
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-            ) {
-                Column(Modifier.padding(16.dp)) {
+            // ---------------- Picker card ----------------
+            PremiumCard {
+                SectionHeader("PILIH FILE CONFIG", "100% OFFLINE")
+                Spacer(Modifier.height(12.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .background(GradientAccent, RoundedCornerShape(14.dp))
+                        .clickable(enabled = !busy) { picker.launch(arrayOf("*/*")) },
+                    contentAlignment = Alignment.Center
+                ) {
                     Text(
                         "PILIH FILE CONFIG",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = Color(0xFF01121A),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.ExtraBold
                     )
-                    Spacer(Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = { picker.launch(arrayOf("*/*")) },
-                            enabled = !busy,
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            )
-                        ) {
-                            Text("PILIH FILE", fontSize = 15.sp)
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FormatChip(".hc")
-                        FormatChip(".ehi")
-                        FormatChip(".dark")
-                        FormatChip(".ziv")
-                        FormatChip(".nm")
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FormatChip(".hat")
-                        FormatChip(".tls")
-                        FormatChip(".v2box")
-                        FormatChip(".slip")
-                        FormatChip(".bpf")
-                    }
                 }
+                Spacer(Modifier.height(14.dp))
+                SectionHeader("FORMAT DIDUKUNG", "10 FORMAT")
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FormatChip(".hc")
+                    FormatChip(".ehi")
+                    FormatChip(".dark")
+                    FormatChip(".ziv")
+                    FormatChip(".nm")
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FormatChip(".hat")
+                    FormatChip(".tls")
+                    FormatChip(".v2box")
+                    FormatChip(".slip")
+                    FormatChip(".bpf")
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "Link vmess / vless / trojan / ss / ssr / ssh / hysteria2 / tuic dan " +
+                        "config JSON / base64 / teks juga otomatis dibaca lengkap.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
             if (busy) {
                 Spacer(Modifier.height(22.dp))
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(34.dp),
-                        color = MaterialTheme.colorScheme.primary
+                        modifier = Modifier.size(36.dp),
+                        color = AccentCyan
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Membaca & mendekripsi file…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -306,22 +480,19 @@ private fun SniffScreen(intentState: MutableState<Intent?>) {
                     preview = result.rawPreview
                 )
             }
-        }
-    }
-}
 
-@Composable
-private fun FormatChip(label: String) {
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-        )
+            // ---------------- Footer ----------------
+            Spacer(Modifier.height(22.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "Ris-Project • Sniff Config v2.2.0 • 100% offline",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+        }
     }
 }
 
@@ -349,23 +520,28 @@ private object ShareFormatter {
         sb.append("│ Ukuran : ${sizeLabel(result.sizeBytes)}\n")
         sb.append("│ Format : ${result.formatName}\n")
         result.keyInfo?.let { sb.append("│ Info   : $it\n") }
+        if (result.formatName.contains("dibuka paksa") ||
+            result.keyInfo?.contains("dibuka paksa") == true
+        ) {
+            sb.append("│ Status : TERKUNCI → DIBUKA PAKSA ✅\n")
+        }
         if (result.summary.isNotEmpty()) {
             sb.append("├$divider\n")
             result.summary.forEach { (key, value) ->
-                val oneLine = value.replace("\n", " ⏎ ").replace("\r", "").take(300)
-                sb.append("│ ${key.padEnd(12).take(12)}: $oneLine\n")
+                val oneLine = value.replace("\n", " ⏎ ").replace("\r", "").take(600)
+                sb.append("│ ${key.padEnd(16).take(16)}: $oneLine\n")
             }
         }
         val json = result.prettyJson
-        if (!json.isNullOrEmpty() && json.length <= 2500) {
+        if (!json.isNullOrEmpty() && json.length <= 3200) {
             sb.append("├$divider\n")
             sb.append("│ JSON:\n")
-            json.lines().take(50).forEach { line ->
+            json.lines().take(80).forEach { line ->
                 if (line.isNotEmpty()) sb.append("│ $line\n")
             }
         }
         sb.append("└$divider\n")
-        sb.append("✨ Ris-Project • Sniff Config\n")
+        sb.append("✨ Ris-Project • Sniff Config Premium\n")
         sb.append("```")
         return sb.toString()
     }
@@ -408,173 +584,153 @@ private fun ResultCard(result: SniffOutcome) {
     }
 
     val shareText = remember(result) { ShareFormatter.buildShareText(result) }
+    val forcedOpen = result.formatName.contains("dibuka paksa") ||
+        result.keyInfo?.contains("dibuka paksa") == true
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-    ) {
-        Column(Modifier.padding(16.dp)) {
-            // Status row
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = SuccessGreen.copy(alpha = 0.16f)
-                ) {
-                    Text(
-                        text = "✔ DEKRIPSI OK",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = SuccessGreen,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                ) {
-                    Text(
-                        text = result.formatName,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
+    PremiumCard {
+        // Status row
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PillChip("🔓 TERBUKA", SuccessGreen, SuccessGreen.copy(alpha = 0.16f))
+            if (forcedOpen) {
+                PillChip("⚠ TERKUNCI → TERBUKA", WarnAmber, WarnAmber.copy(alpha = 0.16f))
             }
+        }
 
-            Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = "📂 ${result.fileName}  •  ${ShareFormatter.sizeLabel(result.sizeBytes)}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "🗂 ${result.formatName}",
+            style = MaterialTheme.typography.bodySmall,
+            color = AccentCyan
+        )
+
+        result.keyInfo?.let { key ->
+            Spacer(Modifier.height(4.dp))
             Text(
-                text = "📂 ${result.fileName}  •  ${ShareFormatter.sizeLabel(result.sizeBytes)}",
+                text = "🔑 $key",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.secondary
             )
+        }
 
-            result.keyInfo?.let { key ->
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "🔑 $key",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.secondary
-                )
-            }
-
-            if (result.summary.isNotEmpty()) {
-                Spacer(Modifier.height(12.dp))
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = CodeBg,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    SelectionContainer {
-                        Column(Modifier.padding(12.dp)) {
-                            result.summary.forEach { (key, value) ->
-                                Text(
-                                    text = "▸ $key",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = value.take(400),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = Color.White,
-                                    modifier = Modifier.padding(start = 14.dp)
-                                )
+        if (result.summary.isNotEmpty()) {
+            Spacer(Modifier.height(14.dp))
+            SectionHeader(
+                "DETAIL HASIL SNIFF",
+                "${result.summary.size} FIELD • LENGKAP"
+            )
+            Spacer(Modifier.height(8.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = CodeBg,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, AccentCyan.copy(alpha = 0.18f), RoundedCornerShape(12.dp))
+            ) {
+                SelectionContainer {
+                    Column(Modifier.padding(12.dp)) {
+                        result.summary.forEachIndexed { index, (key, value) ->
+                            Text(
+                                text = "▸ $key",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                color = AccentCyan
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = value.take(4000),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                color = Color.White,
+                                modifier = Modifier.padding(start = 14.dp)
+                            )
+                            if (index != result.summary.size - 1) {
                                 Spacer(Modifier.height(8.dp))
                             }
                         }
                     }
                 }
             }
+        }
 
-            result.prettyJson?.let { json ->
-                Spacer(Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "HASIL JSON",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.weight(1f))
-                    TextButton(
-                        onClick = { copyText(json, "JSON disalin") },
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                            horizontal = 10.dp, vertical = 2.dp
-                        )
-                    ) {
-                        Text("SALIN JSON", fontSize = 11.sp)
-                    }
-                }
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = CodeBg,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    SelectionContainer {
-                        Text(
-                            text = json.take(6000),
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .padding(10.dp)
-                                .heightIn(max = 260.dp)
-                                .verticalScroll(rememberScrollState())
-                        )
-                    }
-                }
-            }
-
+        result.prettyJson?.let { json ->
             Spacer(Modifier.height(14.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Spacer(Modifier.height(12.dp))
-
-            Text(
-                "BAGIKAN (OTOMATIS FORMAT KODE, BISA DISALIN DI TELEGRAM / WA)",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = { shareTo(shareText, "org.telegram.messenger", "Telegram") },
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = TelegramBlue,
-                        contentColor = Color(0xFF00202B)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SectionHeader("HASIL JSON", "${json.length} CHAR")
+                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.weight(1f))
+                TextButton(
+                    onClick = { copyText(json, "JSON disalin") },
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                        horizontal = 10.dp, vertical = 2.dp
                     )
                 ) {
-                    Text("TELEGRAM", fontSize = 13.sp, maxLines = 1)
-                }
-                Button(
-                    onClick = { shareTo(shareText, "com.whatsapp", "WhatsApp") },
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = WhatsAppGreen,
-                        contentColor = Color(0xFF052E16)
-                    )
-                ) {
-                    Text("WHATSAPP", fontSize = 13.sp, maxLines = 1)
+                    Text("SALIN JSON", fontSize = 11.sp)
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = { copyText(shareText, "Hasil disalin (format kode siap tempel)") },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("SALIN HASIL", fontSize = 13.sp, maxLines = 1)
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = CodeBg,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, AccentPurple.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+            ) {
+                SelectionContainer {
+                    Text(
+                        text = json,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .padding(10.dp)
+                            .heightIn(max = 420.dp)
+                            .verticalScroll(rememberScrollState())
+                    )
                 }
-                OutlinedButton(
-                    onClick = { shareTo(shareText, null, "") },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("APP LAIN", fontSize = 13.sp, maxLines = 1)
-                }
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Spacer(Modifier.height(12.dp))
+
+        SectionHeader("BAGIKAN HASIL", "FORMAT KODE PREMIUM")
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GradientButton(
+                label = "TELEGRAM",
+                brush = GradientTelegram,
+                contentColor = Color(0xFF00202B),
+                modifier = Modifier.weight(1f)
+            ) { shareTo(shareText, "org.telegram.messenger", "Telegram") }
+            GradientButton(
+                label = "WHATSAPP",
+                brush = GradientWhatsApp,
+                contentColor = Color(0xFF052E16),
+                modifier = Modifier.weight(1f)
+            ) { shareTo(shareText, "com.whatsapp", "WhatsApp") }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = { copyText(shareText, "Hasil disalin (format kode siap tempel)") },
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("SALIN HASIL", fontSize = 13.sp, maxLines = 1)
+            }
+            OutlinedButton(
+                onClick = { shareTo(shareText, null, "") },
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("APP LAIN", fontSize = 13.sp, maxLines = 1)
             }
         }
     }
@@ -582,61 +738,42 @@ private fun ResultCard(result: SniffOutcome) {
 
 @Composable
 private fun ErrorCard(title: String, message: String, preview: String?) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-    ) {
-        Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.16f)
-                ) {
-                    Text(
-                        text = "⚠ GAGAL",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
+    PremiumCard {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PillChip("⚠ GAGAL", MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.error.copy(alpha = 0.16f))
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.error
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        preview?.let { raw ->
+            Spacer(Modifier.height(10.dp))
+            SectionHeader("PRATINJAU HEX (UNTUK INVESTIGASI)")
+            Spacer(Modifier.height(6.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = CodeBg,
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.error
+                    text = raw,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .padding(10.dp)
+                        .heightIn(max = 180.dp)
+                        .verticalScroll(rememberScrollState())
                 )
-            }
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            preview?.let { raw ->
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    "PRATINJAU HEX (UNTUK INVESTIGASI)",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(4.dp))
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = CodeBg,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = raw,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .padding(10.dp)
-                            .heightIn(max = 180.dp)
-                            .verticalScroll(rememberScrollState())
-                    )
-                }
             }
         }
     }
