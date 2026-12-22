@@ -6,10 +6,20 @@ APK Android untuk mengintip isi file config tunnel terkunci, langsung dari HP, t
 
 | Ekstensi | Aplikasi | Algoritma |
 | --- | --- | --- |
-| `.hc` | HTTP Custom | XOR-obfuscation + AES-128-ECB (SHA-1 key), field `splitConfig` |
-| `.dark` | Dark Tunnel | base64 JSON → AES-CFB-256 + IV statis → MessagePack (+ nested AES-CFB-192) |
-| `.ziv` | ZIVPN Tunnel | `salt.nonce.ct` → PBKDF2-HMAC-SHA256 (1000 iter) → AES-128-GCM → XML entry |
-| `.nm` | NetMod VPN | base64 → AES-128-ECB kunci ASCII + PKCS7 → JSON |
+| `.hc` | HTTP Custom | Legacy XOR + AES-128-ECB; baru: HCX1 ChaCha20 + HCCFG envelope (XChaCha20 + HMAC + HKDF) |
+| `.ehi` | HTTP Injector | AES-CBC (matrix IV) + XXTEA + Argon2id + XChaCha20-Poly1305 |
+| `.dark` | Dark Tunnel | base64 JSON → AES-CFB (CFB8/CFB128) → MessagePack (+ nested) |
+| `.ziv` | ZIVPN Tunnel | `salt.nonce.ct` → PBKDF2-HMAC-SHA256 → AES-128-GCM → XML entry |
+| `.nm` | NetMod VPN | base64 → AES-128-ECB kunci ASCII + PKCS7 → JSON / URI |
+| `.hat` | HA Tunnel Plus | base64 → AES-128-ECB (SHA-1 key statis) → JSON |
+| `.tls` | TLS Tunnel | payload terbalik → AES-256-GCM nonce 36 byte (5 kunci app) |
+| `.v2box` | V2Box | JSON export → AES-256-GCM kunci statis (atau password) |
+| `.slip` | SlipNet | base64 → AES-256-GCM kunci statis → profil pipe-delimited |
+| `.bpf` | sing-box | container gzip + varint (tanpa enkripsi) |
+
+Config **tidak terenkripsi** (JSON, base64-JSON, teks tunnel seperti `vless://`, `trojan://`)
+juga otomatis ditampilkan sebagai hasil sniff. File yang diproteksi **password/HWID**
+dilaporkan dengan pesan jelas, bukan error generik.
 
 ## Fitur
 

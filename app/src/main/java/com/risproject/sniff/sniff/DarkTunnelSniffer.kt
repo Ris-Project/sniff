@@ -20,6 +20,16 @@ class DarkTunnelSniffer {
         internal val IV = "232e39185523184a5723586242200e05"
             .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 
+        /** Tries CFB8 first (PyCryptodome default), then CFB128 (Go default). */
+        internal fun decryptCfbBothModes(data: ByteArray, key: ByteArray, iv: ByteArray): ByteArray {
+            try {
+                return Crypto.aesCfbDecrypt(key, iv, data)
+            } catch (_: Exception) {
+                // fall through
+            }
+            return Crypto.aesCfb128Decrypt(key, iv, data)
+        }
+
         private val pretty = GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create()
     }
 
@@ -32,11 +42,32 @@ class DarkTunnelSniffer {
             val locked = outer.get("encryptedLockedConfig")?.takeIf { it.isJsonPrimitive }?.asString
                 ?: throw DecryptionException("File Dark Tunnel tidak punya field encryptedLockedConfig")
 
-            val decrypted = Crypto.aesCfbDecrypt(
-                Crypto.decodeBase64Flexible(locked), KEY_256, IV
-            )
-            val unpacked = MessagePackCodec.unpack(decrypted)
-                ?: throw DecryptionException("Payload Dark Tunnel kosong")
+            val lockedBytes = Crypto.decodeBase64Flexible(locked)
+            // CFB8 matches the PyCryptodome-based tools; CFB128 matches the Go
+            // implementations. The one whose output is valid MessagePack wins.
+            var unpacked: Any? = null
+            for (mode in listOf("cfb8", "cfb128")) {
+                val decrypted = try {
+                    if (mode == "cfb8") {
+                        Crypto.aesCfbDecrypt(KEY_256, IV, lockedBytes)
+                    } else {
+                        Crypto.aesCfb128Decrypt(KEY_256, IV, lockedBytes)
+                    }
+                } catch (_: Exception) {
+                    continue
+                }
+                try {
+                    unpacked = MessagePackCodec.unpack(decrypted)
+                    break
+                } catch (_: Exception) {
+                    // wrong feedback size; try the next mode
+                }
+            }
+            if (unpacked == null) {
+                throw DecryptionException(
+                    "Payload Dark Tunnel tidak valid setelah dekripsi (CFB8/CFB128)."
+                )
+            }
             val mutable = decryptEncryptedFields(unpacked)
 
             val output = linkedMapOf<String, Any?>()
@@ -67,7 +98,7 @@ class DarkTunnelSniffer {
             val key = rawKey.toString()
             val decrypted = if (key.startsWith("Encrypted") && rawValue is ByteArray) {
                 try {
-                    Crypto.aesCfbDecrypt(rawValue, KEY_192, IV)
+                    decryptCfbBothModes(rawValue, KEY_192, IV)
                 } catch (_: Exception) {
                     rawValue
                 }

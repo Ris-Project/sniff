@@ -60,6 +60,12 @@ jobs:
             echo "KS_KEY_PASS=android" >> "$GITHUB_ENV"
           fi
 
+      - name: Run sniffer unit tests (tes dulu sebelum build)
+        run: |
+          echo "sdk.dir=${ANDROID_HOME}" > local.properties
+          chmod 755 gradlew
+          ./gradlew testDebugUnitTest --stacktrace
+
       - name: Build APK
         run: |
           echo "sdk.dir=${ANDROID_HOME}" > local.properties
@@ -74,7 +80,8 @@ jobs:
         run: |
           mkdir -p apks
           find app/build/outputs/apk -type f -name '*.apk' -exec cp {} apks/ \;
-          mv apks/app-release.apk apks/SniffConfig-1.0.0.apk 2>/dev/null || true
+          VER=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          mv apks/app-release.apk apks/SniffConfig-$VER.apk 2>/dev/null || true
           ls -la apks/
 
       - name: Upload APK artifact
@@ -99,7 +106,11 @@ jobs:
           body: |
             Build otomatis Sniff Config dari commit ${{ github.sha }}.
 
-            Sniffer config tunnel: `.hc` (HTTP Custom), `.dark` (Dark Tunnel),
-            `.ziv` (ZIVPN Tunnel), `.nm` (NetMod).
+            Unit test sniffer dijalankan dulu oleh CI (testDebugUnitTest) sebelum APK dirakit.
+
+            Sniffer config tunnel: `.hc` HTTP Custom (legacy + HCX1/HCCFG), `.ehi` HTTP Injector,
+            `.dark` Dark Tunnel, `.ziv` ZIVPN Tunnel, `.nm` NetMod, `.hat` HA Tunnel Plus,
+            `.tls` TLS Tunnel, `.v2box` V2Box, `.slip` SlipNet, `.bpf` sing-box profile.
+            Config tidak terenkripsi (JSON / base64 / teks) juga ditampilkan otomatis.
           files: apks/*.apk
           prerelease: false

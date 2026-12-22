@@ -218,6 +218,12 @@ private fun SniffScreen(intentState: MutableState<Intent?>) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Didukung: HTTP Custom (lama + HCX1/HCCFG), HTTP Injector, Dark Tunnel, ZIVPN, NetMod, HA Tunnel, TLS Tunnel, V2Box, SlipNet, sing-box.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             Spacer(Modifier.height(18.dp))
 
             Card(
@@ -250,9 +256,18 @@ private fun SniffScreen(intentState: MutableState<Intent?>) {
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         FormatChip(".hc")
+                        FormatChip(".ehi")
                         FormatChip(".dark")
                         FormatChip(".ziv")
                         FormatChip(".nm")
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FormatChip(".hat")
+                        FormatChip(".tls")
+                        FormatChip(".v2box")
+                        FormatChip(".slip")
+                        FormatChip(".bpf")
                     }
                 }
             }
