@@ -1,0 +1,105 @@
+name: Build Sniff Config APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: '0'
+
+      - name: Accept licenses & install SDK packages
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null
+          yes | "$SDKM" --install \
+            "platforms;android-37.1" "build-tools;37.0.0" "platform-tools"
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Prepare signing keystore (stable key from secrets, ephemeral fallback)
+        env:
+          KS_B64: ${{ secrets.APP_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.APP_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "Using stable CI signing keystore"
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/sniff.jks"
+            echo "KS_STORE_PASS=$KS_PASS" >> "$GITHUB_ENV"
+            echo "KS_ALIAS=${{ secrets.APP_KEYSTORE_ALIAS }}" >> "$GITHUB_ENV"
+            echo "KS_KEY_PASS=${{ secrets.APP_KEY_PASSWORD }}" >> "$GITHUB_ENV"
+          else
+            echo "No keystore secret — generating ephemeral keystore"
+            keytool -genkeypair -v \
+              -keystore "$RUNNER_TEMP/sniff.jks" \
+              -storepass android -keypass android \
+              -alias sniff -keyalg RSA -keysize 2048 -validity 10950 \
+              -dname "CN=SniffConfig, OU=Ris-Project, O=RiswanTSM, L=Internet, C=ID"
+            echo "KS_STORE_PASS=android" >> "$GITHUB_ENV"
+            echo "KS_ALIAS=sniff" >> "$GITHUB_ENV"
+            echo "KS_KEY_PASS=android" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build APK
+        run: |
+          echo "sdk.dir=${ANDROID_HOME}" > local.properties
+          chmod 755 gradlew
+          ./gradlew assembleRelease \
+            -Pandroid.injected.signing.store.file="$RUNNER_TEMP/sniff.jks" \
+            -Pandroid.injected.signing.store.password="$KS_STORE_PASS" \
+            -Pandroid.injected.signing.key.alias="$KS_ALIAS" \
+            -Pandroid.injected.signing.key.password="$KS_KEY_PASS"
+
+      - name: Collect APK
+        run: |
+          mkdir -p apks
+          find app/build/outputs/apk -type f -name '*.apk' -exec cp {} apks/ \;
+          mv apks/app-release.apk apks/SniffConfig-1.0.0.apk 2>/dev/null || true
+          ls -la apks/
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SniffConfig-apk
+          path: apks/*.apk
+          if-no-files-found: error
+
+      - name: Read versionName
+        id: version
+        run: |
+          VER=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          token: ${{ github.token }}
+          tag_name: v${{ steps.version.outputs.version }}-build.${{ github.run_number }}
+          name: SniffConfig v${{ steps.version.outputs.version }} (build ${{ github.run_number }})
+          body: |
+            Build otomatis Sniff Config dari commit ${{ github.sha }}.
+
+            Sniffer config tunnel: `.hc` (HTTP Custom), `.dark` (Dark Tunnel),
+            `.ziv` (ZIVPN Tunnel), `.nm` (NetMod).
+          files: apks/*.apk
+          prerelease: false

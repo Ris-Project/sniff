@@ -1,0 +1,21 @@
+[versions]
+agp = "9.5.3"
+kotlin = "2.5.0"
+activity = "1.13.0"
+composeBom = "2026.12.00"
+gson = "2.15.0"
+msgpack = "0.9.9"
+
+[libraries]
+kotlin-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
+androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activity" }
+androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
+androidx-compose-foundation = { group = "androidx.compose.foundation", name = "foundation" }
+androidx-compose-material3 = { group = "androidx.compose.material3", name = "material3" }
+androidx-compose-ui = { group = "androidx.compose.ui", name = "ui" }
+gson = { module = "com.google.code.gson:gson", version.ref = "gson" }
+msgpack-core = { module = "org.msgpack:msgpack-core", version.ref = "msgpack" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
