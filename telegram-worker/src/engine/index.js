@@ -15,6 +15,7 @@ import {
   decodeBase64Flexible,
   isMostlyAsciiPrintable,
   rawPreview,
+  sanitizeText,
   utf8OrNull,
 } from "./bytes.js";
 import {
@@ -116,7 +117,7 @@ export async function sniff(bytes, fileName) {
       const handler = allSniffers().find(([name]) => name === which)?.[1];
       if (handler === undefined) continue;
       try {
-        return await handler(candidate, fileName);
+        return sanitizeOutcome(await handler(candidate, fileName));
       } catch (e) {
         if (attemptIndex === 0 && primaryError === null) {
           primaryError = e && e.message ? e.message : String(e);
@@ -126,13 +127,13 @@ export async function sniff(bytes, fileName) {
 
     // Last resort: maybe the file is simply not encrypted.
     const plain = await sniffPlain(candidate, fileName);
-    if (plain !== null) return plain;
+    if (plain !== null) return sanitizeOutcome(plain);
   }
 
   const repairNote = attempts.length > 1
     ? "\n\nFile juga sudah dicoba lagi setelah perbaikan encoding (mojibake) — hasilnya sama."
     : "";
-  return {
+  return sanitizeOutcome({
     ok: false,
     formatName: "Tidak dikenali",
     fileName,
@@ -149,7 +150,7 @@ export async function sniff(bytes, fileName) {
       "CJK-AES), .ehi, .dark, .ziv, .nm, .hat, .tls, .v2box, .slip, .bpf. File mungkin " +
       "dibuat app versi lebih baru, diproteksi password/HWID, atau format lain lagi.",
     rawPreview: rawPreview(bytes),
-  };
+  });
 }
 
 /** Convenience wrapper so plain configs/links work directly from text. */
@@ -175,6 +176,29 @@ export function repairMojibake(bytes) {
   }
   if (high < text.length / 4) return null;
   return out;
+}
+
+/**
+ * Guarantee: every string leaving the engine is valid UTF-8 (Telegram menolak
+ * teks berisi lone surrogate dari field biner). Emoji valid tetap utuh.
+ */
+function sanitizeOutcome(outcome) {
+  if (!outcome) return outcome;
+  const s = sanitizeText;
+  const clean = (v) => (v === null || v === undefined ? null : s(String(v)));
+  const summary = Array.isArray(outcome.summary)
+    ? outcome.summary.map(([k, v]) => [s(String(k)), s(String(v))])
+    : outcome.summary;
+  return {
+    ...outcome,
+    fileName: clean(outcome.fileName),
+    formatName: clean(outcome.formatName),
+    keyInfo: clean(outcome.keyInfo),
+    message: clean(outcome.message),
+    prettyJson: clean(outcome.prettyJson),
+    rawPreview: clean(outcome.rawPreview),
+    summary,
+  };
 }
 
 /**

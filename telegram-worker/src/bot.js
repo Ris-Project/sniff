@@ -3,6 +3,7 @@
 // Perilaku: SEMUA file/link config di chat/grup otomatis di-sniff tanpa command.
 
 import { sniff, sniffText } from './engine/index.js';
+import { sanitizeText } from './engine/bytes.js';
 import { buildResultMessages, buildErrorMessages, helpText, escapeHtml } from './format.js';
 
 const KB = 1024;
@@ -53,7 +54,7 @@ export async function api(env, method, body) {
 }
 
 async function sendMessage(env, chatId, html, opts = {}) {
-  let text = html;
+  let text = sanitizeText(html);
   if (text.length > MAX_MSG) {
     text = text.slice(0, MAX_MSG - 1);
     const open = (text.match(/<pre>/g) || []).length;
@@ -68,15 +69,22 @@ async function sendMessage(env, chatId, html, opts = {}) {
     disable_web_page_preview: true,
     ...opts,
   };
-  return api(env, 'sendMessage', body);
+  try {
+    return await api(env, 'sendMessage', body);
+  } catch (e) {
+    // Fallback: kalau HTML ditolak (mis. tag rusak), kirim versi teks polos
+    // supaya hasil sniff TETAP sampai ke user.
+    const plain = text.replace(/<\/?(b|pre|i|code)>/g, '').slice(0, MAX_MSG);
+    return api(env, 'sendMessage', { chat_id: chatId, text: plain, disable_web_page_preview: true, ...opts, parse_mode: undefined });
+  }
 }
 
 async function sendJsonDocument(env, chatId, fileName, jsonText, replyTo) {
   const form = new FormData();
   form.append('chat_id', String(chatId));
-  form.append('caption', `\ud83d\uddc2\ufe0f JSON lengkap \u2014 ${fileName}`);
+  form.append('caption', sanitizeText(`\ud83d\uddc2\ufe0f JSON lengkap \u2014 ${fileName}`).slice(0, 200));
   if (replyTo) form.append('reply_to_message_id', String(replyTo));
-  form.append('document', new Blob([jsonText], { type: 'application/json' }), fileName);
+  form.append('document', new Blob([sanitizeText(jsonText)], { type: 'application/json' }), sanitizeText(fileName).replace(/[\r\n]/g, '_'));
   const res = await fetch(`https://api.telegram.org/bot${tgToken(env)}/sendDocument`, { method: 'POST', body: form });
   const json = await res.json().catch(() => ({}));
   if (!json.ok) throw new Error(`sendDocument gagal: ${json.description || res.status}`);

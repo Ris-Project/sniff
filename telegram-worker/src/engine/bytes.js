@@ -81,6 +81,25 @@ export function latin1Decode(data) {
   return out;
 }
 
+/**
+ * Makes a string always valid UTF-8 for Telegram/API consumers:
+ * lone UTF-16 surrogates (artefak byte biner 0xD8-0xDF dari dekode Latin-1)
+ * dan untagged U+FFFE/U+FFFF menjadi U+FFFD; karakter kontrol < 0x20 selain
+ * \t\n\r dibuang. Emoji pasangan valid TIDAK disentuh.
+ */
+export function sanitizeText(text) {
+  let out = "";
+  for (const ch of String(text)) {
+    const code = ch.codePointAt(0);
+    if (code >= 0xd800 && code <= 0xdfff) out += "\ufffd";
+    else if (code === 0xfffe || code === 0xffff) out += "\ufffd";
+    else if (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) {
+      // control char tidak tercetak — buang
+    } else out += ch;
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // Base64 family
 // ---------------------------------------------------------------------------
