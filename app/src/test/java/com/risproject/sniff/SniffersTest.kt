@@ -130,6 +130,18 @@ class SniffersTest {
     }
 
     @Test
+    fun pbkdf2Sha256_multiIteration_realVector() {
+        // Vector cross-checked against Python hashlib.pbkdf2_hmac (1000 rounds
+        // exercise the U_c = PRF(U_{c-1}) chain, which a broken accumulator
+        // implementation fails). Salt+password come from the real .ziv fixture.
+        val key = Crypto.pbkdf2HmacSha256(
+            "fubvx788b46v".toByteArray(Charsets.UTF_8),
+            hex("d1f4a899d5fed0dd49580f4f4df6cfe65f5605038f0cf643eba0ebcdbe25bfee")
+        )
+        assertEquals("1f2426c9db74859038fc5256436a0b7c", Crypto.hexEncode(key))
+    }
+
+    @Test
     fun pbkdf2Sha256_matchesRfc7914Vector() {
         val key = Crypto.pbkdf2HmacSha256(
             "passwd".toByteArray(Charsets.UTF_8),
@@ -193,13 +205,13 @@ class SniffersTest {
         val file = buildHccfgFile(schema = 7, hJson = "0", schedule = "n7")
 
         val result = SniffEngine.sniff(file, "config.hc")
-        assertTrue(result.ok)
-        assertTrue(result.prettyJson!!.contains("\"v\": \"hello\""))
-        assertTrue(result.prettyJson!!.contains("host: 1.2.3.4"))
-        assertTrue(result.prettyJson!!.contains("port: 22"))
+        assertTrue("harus terbuka: ${result.message}", result.ok)
+        assertTrue("pretty=${result.prettyJson!!.take(400)}", result.prettyJson!!.contains("\"v\": \"hello\""))
+        assertTrue(result.prettyJson!!.contains("\"host\": \"1.2.3.4\""))
+        assertTrue(result.prettyJson!!.contains("\"port\": \"22\""))
         // Complete summary: rows must be prebuilt from the decrypted sections.
-        assertTrue(result.summary.any { it.first == "host" && it.second == "1.2.3.4" })
-        assertTrue(result.summary.any { it.first == "username" && it.second == "u" })
+        assertTrue(result.summary.any { it.first.startsWith("Host") && it.second == "1.2.3.4" })
+        assertTrue(result.summary.any { it.first.startsWith("Username") && it.second == "u" })
     }
 
     /**
@@ -237,6 +249,9 @@ class SniffersTest {
         beStr(sec, "p")
         beStr(sec, "")
         beStr(sec, "{}")
+        be32(sec, 0)                      // flags
+        sec.write(ByteArray(8))           // updated_at_ms (i64)
+        beStr(sec, "direct")              // mode
         val secSalt = ByteArray(24) { 0x22 }
         val secCt = ChaCha.xChaCha20Xor(g, secSalt, sec.toByteArray()) + ByteArray(16)
 
@@ -873,16 +888,18 @@ class SniffersTest {
         val result = SniffEngine.sniff(file, "config.dark")
         assertTrue("dark harus terbuka: ${result.message}", result.ok)
 
-        // Layer-3 plain text fields must appear as TEXT, never as integers.
-        assertTrue(result.summary.any { it.first == "Payload" && it.second.startsWith("GET http://") })
-        assertEquals("ssh", result.summary.firstOrNull { it.first == "Mode" }?.second)
-        assertEquals("103.55.12.9", result.summary.firstOrNull { it.first == "Host" }?.second)
-        assertEquals("bidirect", result.summary.firstOrNull { it.first == "User" }?.second)
-        assertEquals("rahasia99", result.summary.firstOrNull { it.first == "Pass" }?.second)
+        // Layer-3 plain text fields must appear as TEXT, never as integers,
+        // with the ORIGINAL Encrypted* key names (channel-style output).
+        assertTrue(result.summary.any { it.first == "EncryptedPayload" && it.second.startsWith("GET http://") })
+        assertEquals("ssh", result.summary.firstOrNull { it.first == "EncryptedMode" }?.second)
+        assertEquals("103.55.12.9", result.summary.firstOrNull { it.first == "EncryptedHost" }?.second)
+        assertEquals("bidirect", result.summary.firstOrNull { it.first == "EncryptedUser" }?.second)
+        assertEquals("rahasia99", result.summary.firstOrNull { it.first == "EncryptedPass" }?.second)
         assertEquals("22", result.summary.firstOrNull { it.first == "SSHPort" }?.second)
 
-        // Key names must lose the Encrypted prefix in the JSON output too.
-        assertFalse(result.prettyJson!!.contains("EncryptedPayload"))
+        // Key names keep the Encrypted prefix exactly like the reference results.
+        assertTrue(result.prettyJson!!.contains("EncryptedPayload"))
+        assertTrue(result.prettyJson!!.contains("EncryptedHost"))
 
         // LockedAppConfig metadata is included.
         assertTrue(result.prettyJson!!.contains("1.0.26"))
@@ -901,7 +918,7 @@ class SniffersTest {
         )
         val result = SniffEngine.sniff(file, "lama.dark")
         assertTrue("dark CFB8 harus terbuka: ${result.message}", result.ok)
-        assertTrue(result.summary.any { it.first == "Host" && it.second == "103.55.12.9" })
+        assertTrue(result.summary.any { it.first == "EncryptedHost" && it.second == "103.55.12.9" })
     }
 
     @Test
@@ -950,7 +967,7 @@ class SniffersTest {
         assertTrue("mojibake .hc harus terbuka: ${result.message}", result.ok)
         assertTrue(result.formatName.startsWith("HTTP Custom"))
         assertEquals("PAYLOAD", result.summary.firstOrNull { it.first == "payload" }?.second)
-        assertEquals("HOSTKU", result.summary.firstOrNull { it.first == "payloadProxyURL" }?.second)
+        assertEquals("HOSTKU", result.summary.firstOrNull { it.first == "proxy" }?.second)
     }
 
     @Test

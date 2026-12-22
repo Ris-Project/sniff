@@ -50,21 +50,43 @@ class ZivSniffer {
                 val key = Crypto.pbkdf2HmacSha256(pw.toByteArray(Charsets.UTF_8), salt)
                 val plain = Crypto.aesGcmDecrypt(key, nonce, ctMac)
                 val text = String(plain, Charsets.UTF_8)
-                val fields = LinkedHashMap<String, String>()
-                for (m in ENTRY.findAll(text)) {
-                    fields[m.groupValues[1]] = m.groupValues[2]
+
+                // The plaintext is normally a JSON object; some exports use a
+                // Java properties XML. Both are fully extracted.
+                val rows = mutableListOf<Pair<String, String>>()
+                var prettyJson: String
+                val gson = com.google.gson.GsonBuilder().setPrettyPrinting()
+                    .disableHtmlEscaping().create()
+                val trimmed = text.trim()
+                if (trimmed.startsWith("{")) {
+                    val element = com.google.gson.JsonParser.parseString(trimmed)
+                    prettyJson = gson.toJson(element)
+                    flattenJson(element, "", rows)
+                } else {
+                    val fields = LinkedHashMap<String, String>()
+                    for (m in ENTRY.findAll(text)) {
+                        fields[m.groupValues[1]] = m.groupValues[2]
+                    }
+                    if (fields.isEmpty()) {
+                        throw DecryptionException(
+                            "Isi file ZIVPN terbuka tapi formatnya tidak dikenali (bukan JSON/XML config)"
+                        )
+                    }
+                    prettyJson = gson.toJson(fields)
+                    fields.forEach { (k, v) -> rows.add(k to v) }
                 }
-                val prettyJson = com.google.gson.GsonBuilder()
-                    .setPrettyPrinting().disableHtmlEscaping().create().toJson(fields)
+
                 return SniffOutcome(
                     ok = true,
                     formatName = "ZIVPN Tunnel (.ziv)",
                     fileName = fileName,
                     sizeBytes = bytes.size,
                     keyInfo = "PBKDF2 + AES-128-GCM (password: $pw)",
-                    summary = fields.entries.map { it.key to it.value },
+                    summary = rows.take(200),
                     prettyJson = prettyJson
                 )
+            } catch (e: DecryptionException) {
+                throw e
             } catch (_: Exception) {
                 // Wrong password -> GCM tag mismatch; try the next one.
             }
@@ -73,5 +95,26 @@ class ZivSniffer {
             "Semua password ZIVPN yang dikenal gagal (verifikasi GCM). File ini mungkin " +
                 "dibuat oleh versi ZIVPN dengan password baru."
         )
+    }
+
+    /** Flattens the decrypted JSON config into ordered summary rows. */
+    private fun flattenJson(
+        element: com.google.gson.JsonElement,
+        prefix: String,
+        rows: MutableList<Pair<String, String>>
+    ) {
+        when {
+            element.isJsonObject -> element.asJsonObject.entrySet().forEach { (key, child) ->
+                flattenJson(child, if (prefix.isEmpty()) key else "$prefix.$key", rows)
+            }
+            element.isJsonArray -> element.asJsonArray.forEachIndexed { index, child ->
+                flattenJson(child, "$prefix[$index]", rows)
+            }
+            element.isJsonNull -> {}
+            else -> {
+                val value = element.asJsonPrimitive.asString
+                if (value.isNotBlank()) rows.add(prefix to value.take(2000))
+            }
+        }
     }
 }

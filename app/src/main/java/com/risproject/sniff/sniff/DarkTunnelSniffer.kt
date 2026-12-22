@@ -51,11 +51,28 @@ class DarkTunnelSniffer {
                 )
             val mutable = decryptEncryptedFields(unpacked)
 
+            // Channel-style output: keep the original nested structure with the
+            // decrypted locked config inline under "encryptedLockedConfig" and
+            // preserve the app's own Encrypted* field names.
             val output = linkedMapOf<String, Any?>()
             outer.entrySet().forEach { (key, value) ->
                 if (!key.equals("encryptedLockedConfig", true)) output[key] = JsonUtils.gsonValue(value)
             }
-            output["config"] = JsonUtils.normalize(mutable)
+            if (mutable is Map<*, *>) {
+                // LockedAppConfig.Password is device-derived binary noise — dropped
+                // exactly like the reference result files.
+                val cleaned = mutable.entries.associate { (key, value) ->
+                    if (key == "LockedAppConfig" && value is Map<*, *>) {
+                        key to value.entries.filterNot { it.key == "Password" }
+                            .associate { (k, v) -> k.toString() to v }
+                    } else {
+                        key.toString() to value
+                    }
+                }
+                output["encryptedLockedConfig"] = JsonUtils.normalize(cleaned)
+            } else {
+                output["encryptedLockedConfig"] = JsonUtils.normalize(mutable)
+            }
             val json = pretty.toJson(output)
 
             return SniffOutcome(
@@ -105,9 +122,9 @@ class DarkTunnelSniffer {
      * Walks the whole msgpack tree. Every key starting with "Encrypted" whose
      * value is bytes (or a base64 string) is decrypted with the 192-bit key
      * and the IV reset per field — the result is plain text (checked first),
-     * possibly a nested msgpack document, else kept as hex. The key name loses
-     * its "Encrypted" prefix, exactly like the reference output
-     * (EncryptedPayload -> Payload, EncryptedConfig -> Config, ...).
+     * possibly a nested msgpack document, else kept as hex. The ORIGINAL key
+     * names are preserved (EncryptedHost stays EncryptedHost with the plain
+     * value) exactly like the reference result files on the sniff channels.
      *
      * Byte values under normal keys (some app versions pack nested sections
      * as binary instead of maps) are unpacked as msgpack when valid, so no
@@ -125,14 +142,13 @@ class DarkTunnelSniffer {
                 }
                 else -> null
             }
-            val renamed = key.removePrefix("Encrypted").ifEmpty { key }
             val decrypted: Any? = when {
                 key.startsWith("Encrypted") && encryptedBytes != null && encryptedBytes.isNotEmpty() ->
                     openEncryptedField(encryptedBytes)
                 rawValue is ByteArray && rawValue.isNotEmpty() -> maybeUnpackMsgpack(rawValue)
                 else -> rawValue
             }
-            renamed to decryptEncryptedFields(decrypted)
+            key to decryptEncryptedFields(decrypted)
         }
         is List<*> -> value.map { decryptEncryptedFields(it) }
         else -> value

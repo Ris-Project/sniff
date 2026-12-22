@@ -81,10 +81,12 @@ object Crypto {
             first[salt.size + 1] = ((block ushr 16) and 0xff).toByte()
             first[salt.size + 2] = ((block ushr 8) and 0xff).toByte()
             first[salt.size + 3] = (block and 0xff).toByte()
+            // U_1 = PRF(P, S || INT(i)); U_c = PRF(U_{c-1}) — the PRF chain
+            // always feeds the PREVIOUS U block, never the XOR accumulator.
             var u = mac.doFinal(first)
             val t = u.copyOf()
             for (round in 2..iterations) {
-                u = mac.doFinal(t)
+                u = mac.doFinal(u)
                 for (j in t.indices) t[j] = (t[j].toInt() xor u[j].toInt()).toByte()
             }
             val n = minOf(hashLen, dkLen - filled)

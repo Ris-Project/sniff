@@ -32,6 +32,19 @@ class TlsSniffer {
             "VxF\u00b03DgKa$\u00a8%\u00b7\u00b0s$5!\u00b2\u00b9\u00ach00k"
         )
 
+        /**
+         * Extra AES key profiles (UTF-8 bytes, extracted from the app's
+         * Kotlin crypto) — the current TLS Tunnel releases ship these.
+         */
+        private val HEX_PROFILES = listOf(
+            "2474763534327665643235345671c38b72775742627236c2b324254856232433",
+            "33cf82ceb7cf84e1baa135566ec6b0686e33d8b661d0bed0bdd0b12578745630",
+            "23e4bc9acf82ceb7cf84e1baa135676ec6b0686e3332d8b661d0bed0bdd0b125",
+            "23e4bc9ae685a246e1baa14235676ec6b0686e3332d8b661d0bed0bdd0b12534",
+            "234673486ee1baa14246355c3332d8b6612534407c666433653247462847c38b",
+            "6b303068c2acc2b9c2b221352473c2b0c2b725c2a824614b674433c2b0467856"
+        )
+
         private val PORT_SELECTIONS = listOf("AUTO", "T 80", "T 443", "CUSTOM")
 
         private val FIELDS = listOf(
@@ -75,9 +88,15 @@ class TlsSniffer {
     private fun reverse(data: ByteArray): ByteArray =
         ByteArray(data.size) { i -> data[data.size - 1 - i] }
 
-    private fun configKeys(): List<ByteArray> = KEY_LITERALS.map { literal ->
-        literal.reversed().toByteArray(Charsets.UTF_8)
-    }
+    private fun configKeys(): List<ByteArray> =
+        KEY_LITERALS.map { literal -> literal.reversed().toByteArray(Charsets.UTF_8) } +
+            HEX_PROFILES.mapNotNull { profile ->
+                try {
+                    Crypto.hexDecode(profile)
+                } catch (_: Exception) {
+                    null
+                }
+            }
 
     private fun decodePayload(raw: ByteArray): ByteArray {
         val clean = StringBuilder()

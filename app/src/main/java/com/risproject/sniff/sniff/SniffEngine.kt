@@ -21,6 +21,7 @@ import com.google.gson.JsonParser
 object SniffEngine {
 
     private val HC_LEGACY = HttpCustomSniffer()
+    private val HC_MODERN = HttpCustomModernSniffer()
     private val HC_X = HttpCustomXSniffer()
     private val DARK = DarkTunnelSniffer()
     private val ZIV = ZivSniffer()
@@ -41,7 +42,8 @@ object SniffEngine {
     private val KEY_VALUE_LINE = Regex("^([\\w .\\-]{2,40})\\s*[:=]\\s*(\\S.*)$", RegexOption.MULTILINE)
 
     private fun allSniffers(): List<Pair<String, (ByteArray, String) -> SniffOutcome>> = listOf(
-        "hc" to { b, f -> HC_LEGACY.sniff(b, f) },
+        "hc" to { b, f -> HC_MODERN.sniff(b, f) },
+        "hc-legacy" to { b, f -> HC_LEGACY.sniff(b, f) },
         "hcx" to { b, f -> HC_X.sniff(b, f) },
         "ehi" to { b, f -> EHI.sniff(b, f) },
         "dark" to { b, f -> DARK.sniff(b, f) },
@@ -55,17 +57,17 @@ object SniffEngine {
     )
 
     private fun orderFor(ext: String): List<String> = when (ext) {
-        "hc" -> listOf("hc", "hcx", "dark", "nm", "ziv", "ehi", "hat", "tls", "v2box", "slip", "bpf")
-        "ehi" -> listOf("ehi", "hc", "hcx", "dark", "nm", "ziv", "hat", "tls", "v2box", "slip", "bpf")
-        "dark" -> listOf("dark", "hcx", "hc", "nm", "ziv", "ehi", "hat", "tls", "v2box", "slip", "bpf")
-        "ziv" -> listOf("ziv", "dark", "hcx", "hc", "nm", "ehi", "hat", "tls", "v2box", "slip", "bpf")
-        "nm" -> listOf("nm", "hcx", "hc", "dark", "ziv", "ehi", "hat", "tls", "v2box", "slip", "bpf")
-        "hat" -> listOf("hat", "hc", "hcx", "dark", "nm", "ziv", "ehi", "tls", "v2box", "slip", "bpf")
-        "tls" -> listOf("tls", "hat", "hc", "hcx", "dark", "nm", "ziv", "ehi", "v2box", "slip", "bpf")
-        "v2box" -> listOf("v2box", "bpf", "slip", "tls", "hat", "ehi", "ziv", "nm", "dark", "hcx", "hc")
-        "slip" -> listOf("slip", "bpf", "v2box", "tls", "hat", "ehi", "ziv", "nm", "dark", "hcx", "hc")
-        "bpf" -> listOf("bpf", "v2box", "slip", "tls", "hat", "ehi", "ziv", "nm", "dark", "hcx", "hc")
-        else -> listOf("nm", "hc", "hcx", "dark", "ziv", "ehi", "hat", "tls", "v2box", "slip", "bpf")
+        "hc" -> listOf("hc", "hc-legacy", "hcx", "dark", "nm", "ziv", "ehi", "hat", "tls", "v2box", "slip", "bpf")
+        "ehi" -> listOf("ehi", "hc", "hc-legacy", "hcx", "dark", "nm", "ziv", "hat", "tls", "v2box", "slip", "bpf")
+        "dark" -> listOf("dark", "hc", "hcx", "hc-legacy", "nm", "ziv", "ehi", "hat", "tls", "v2box", "slip", "bpf")
+        "ziv" -> listOf("ziv", "dark", "hc", "hcx", "hc-legacy", "nm", "ehi", "hat", "tls", "v2box", "slip", "bpf")
+        "nm" -> listOf("nm", "hc", "hcx", "hc-legacy", "dark", "ziv", "ehi", "hat", "tls", "v2box", "slip", "bpf")
+        "hat" -> listOf("hat", "hc", "hc-legacy", "hcx", "dark", "nm", "ziv", "ehi", "tls", "v2box", "slip", "bpf")
+        "tls" -> listOf("tls", "hat", "hc", "hc-legacy", "hcx", "dark", "nm", "ziv", "ehi", "v2box", "slip", "bpf")
+        "v2box" -> listOf("v2box", "bpf", "slip", "tls", "hat", "ehi", "ziv", "nm", "dark", "hcx", "hc-legacy", "hc")
+        "slip" -> listOf("slip", "bpf", "v2box", "tls", "hat", "ehi", "ziv", "nm", "dark", "hcx", "hc-legacy", "hc")
+        "bpf" -> listOf("bpf", "v2box", "slip", "tls", "hat", "ehi", "ziv", "nm", "dark", "hcx", "hc-legacy", "hc")
+        else -> listOf("nm", "hc", "hc-legacy", "hcx", "dark", "ziv", "ehi", "hat", "tls", "v2box", "slip", "bpf")
     }
 
     fun sniff(bytes: ByteArray, fileName: String): SniffOutcome {
@@ -112,9 +114,9 @@ object SniffEngine {
                 "\n\nSemua mesin dekripsi sudah dicoba satu per satu: " +
                 tried.joinToString(", ") +
                 repairNote +
-                "\n\nFormat yang didukung: .hc (lama + HCX1/HCCFG), .ehi, .dark, " +
-                ".ziv, .nm, .hat, .tls, .v2box, .slip, .bpf. File mungkin dibuat app versi " +
-                "lebih baru, diproteksi password/HWID, atau format lain lagi.",
+                "\n\nFormat yang didukung: .hc (modern HCX4/n11/n15/n19 + legacy 810 + content + " +
+                "CJK-AES), .ehi, .dark, .ziv, .nm, .hat, .tls, .v2box, .slip, .bpf. File mungkin " +
+                "dibuat app versi lebih baru, diproteksi password/HWID, atau format lain lagi.",
             rawPreview = Crypto.rawPreview(bytes)
         )
     }

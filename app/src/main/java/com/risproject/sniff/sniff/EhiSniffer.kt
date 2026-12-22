@@ -297,7 +297,7 @@ class EhiSniffer {
     // ------------------------------------------------------------------
 
     private fun pyStr(value: JsonElement?): String {
-        if (value == null || value.isJsonNull) return ""
+        if (value == null || value.isJsonNull) return "None"
         if (!value.isJsonPrimitive) return value.toString()
         val primitive = value.asJsonPrimitive
         return when {
@@ -325,17 +325,25 @@ class EhiSniffer {
         }
     }
 
+    /**
+     * Master key over ALL metadata fields, always present: missing timestamps
+     * count as 0, every other missing field as the empty string, and existing
+     * values are Python-str()-styled (True/False) — this matches the verified
+     * reference exactly, which uses every field even when empty.
+     */
     private fun generateMasterKey(config: JsonObject): ByteArray {
         val sb = StringBuilder()
-        for ((key, alwaysString, _) in MASTER_KEY_FIELDS) {
+        for ((key, _, _) in MASTER_KEY_FIELDS) {
             val value = config.get(key)
-            if (alwaysString) {
-                sb.append(pyStr(value ?: JsonPrimitive(0)))
-                continue
-            }
-            if (value != null && pyTruthy(value)) {
-                sb.append(pyStr(value))
-            }
+            val isTimestamp = key == "configTimestamp" || key == "configExpiryTimestamp"
+            sb.append(
+                pyStr(
+                    when {
+                        value == null || value.isJsonNull -> if (isTimestamp) JsonPrimitive(0) else JsonPrimitive("")
+                        else -> value
+                    }
+                )
+            )
         }
         return Crypto.sha256(sb.toString().toByteArray(Charsets.UTF_8))
     }
