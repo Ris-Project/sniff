@@ -336,12 +336,18 @@ private fun SniffScreen(intentState: MutableState<Intent?>) {
     }
 
     Scaffold(containerColor = Color.Transparent) { padding ->
+        // Layar utama: TANPA scroll/pull (permintaan user). Scroll hanya aktif
+        // saat ada isi tambahan (spinner/error/hasil sniff) agar output panjang
+        // tetap bisa dibaca, tapi halaman depan tetap diam dan tidak bisa ditarik.
+        val showResult = busy || outcome != null || readError != null
+        val scrollState = rememberScrollState()
+        val verShort = BuildConfig.VERSION_NAME.split(".").take(2).joinToString(".")
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(GradientPage)
                 .padding(padding)
-                .verticalScroll(rememberScrollState())
+                .then(if (showResult) Modifier.verticalScroll(scrollState) else Modifier)
                 .padding(horizontal = 16.dp, vertical = 20.dp)
         ) {
             // ---------------- Hero header ----------------
@@ -379,7 +385,7 @@ private fun SniffScreen(intentState: MutableState<Intent?>) {
                     modifier = Modifier.border(1.dp, GradientCardBorder, RoundedCornerShape(10.dp))
                 ) {
                     Text(
-                        text = "PRO v2.2",
+                        text = "PRO v$verShort",
                         style = MaterialTheme.typography.labelMedium,
                         color = AccentCyan,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -486,7 +492,7 @@ private fun SniffScreen(intentState: MutableState<Intent?>) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Spacer(Modifier.height(10.dp))
             Text(
-                text = "Ris-Project • Sniff Config v2.2.0 • 100% offline",
+                text = "Ris-Project • Sniff Config v${BuildConfig.VERSION_NAME} • 100% offline",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.fillMaxWidth(),
