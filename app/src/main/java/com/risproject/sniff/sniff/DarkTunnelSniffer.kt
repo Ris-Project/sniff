@@ -91,7 +91,7 @@ internal object MessagePackCodec {
         }
     }
 
-    private fun toKotlin(value: org.msgpack.value.Value): Any? = when (value.valueType()) {
+    private fun toKotlin(value: org.msgpack.value.Value): Any? = when (value.valueType) {
         org.msgpack.value.ValueType.NIL -> null
         org.msgpack.value.ValueType.BOOLEAN -> value.asBooleanValue().boolean
         org.msgpack.value.ValueType.INTEGER -> {
