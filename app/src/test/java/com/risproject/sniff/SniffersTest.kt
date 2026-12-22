@@ -184,8 +184,8 @@ class SniffersTest {
 
         val result = SniffEngine.sniff(data, "config.hc")
         assertTrue(result.ok)
-        assertTrue(result.prettyJson.contains("payloadtext"))
-        assertTrue(result.prettyJson.contains("proxytext"))
+        assertTrue(result.prettyJson!!.contains("payloadtext"))
+        assertTrue(result.prettyJson!!.contains("proxytext"))
     }
 
     @Test
@@ -235,9 +235,9 @@ class SniffersTest {
 
         val result = SniffEngine.sniff(file, "config.hc")
         assertTrue(result.ok)
-        assertTrue(result.prettyJson.contains("\"v\": \"hello\""))
-        assertTrue(result.prettyJson.contains("host: 1.2.3.4"))
-        assertTrue(result.prettyJson.contains("port: 22"))
+        assertTrue(result.prettyJson!!.contains("\"v\": \"hello\""))
+        assertTrue(result.prettyJson!!.contains("host: 1.2.3.4"))
+        assertTrue(result.prettyJson!!.contains("port: 22"))
     }
 
     // ------------------------------------------------------------------
@@ -265,8 +265,8 @@ class SniffersTest {
 
         val result = SniffEngine.sniff(file, "config.dark")
         assertTrue(result.ok)
-        assertTrue(result.prettyJson.contains("1.2.3.4"))
-        assertTrue(result.prettyJson.contains("s3cret"))
+        assertTrue(result.prettyJson!!.contains("1.2.3.4"))
+        assertTrue(result.prettyJson!!.contains("s3cret"))
     }
 
     private fun cfb8Encrypt(key: ByteArray, iv: ByteArray, plain: ByteArray): ByteArray {
@@ -353,8 +353,8 @@ class SniffersTest {
 
         val result = SniffEngine.sniff(file, "config.hat")
         assertTrue(result.ok)
-        assertTrue(result.prettyJson.contains("example.com"))
-        assertTrue(result.prettyJson.contains("hatuser"))
+        assertTrue(result.prettyJson!!.contains("example.com"))
+        assertTrue(result.prettyJson!!.contains("hatuser"))
     }
 
     // ------------------------------------------------------------------
@@ -410,9 +410,9 @@ class SniffersTest {
 
         val result = SniffEngine.sniff(file, "config.tls")
         assertTrue(result.ok)
-        assertTrue(result.prettyJson.contains("ssh.example.com"))
-        assertTrue(result.prettyJson.contains("sni.example.com"))
-        assertTrue(result.prettyJson.contains("sshuser"))
+        assertTrue(result.prettyJson!!.contains("ssh.example.com"))
+        assertTrue(result.prettyJson!!.contains("sni.example.com"))
+        assertTrue(result.prettyJson!!.contains("sshuser"))
     }
 
     // ------------------------------------------------------------------
@@ -436,8 +436,8 @@ class SniffersTest {
 
         val result = SniffEngine.sniff(file, "config.v2box")
         assertTrue(result.ok)
-        assertTrue(result.prettyJson.contains("v.example.com"))
-        assertTrue(result.prettyJson.contains("Test 1"))
+        assertTrue(result.prettyJson!!.contains("v.example.com"))
+        assertTrue(result.prettyJson!!.contains("Test 1"))
     }
 
     // ------------------------------------------------------------------
@@ -455,8 +455,8 @@ class SniffersTest {
 
         val result = SniffEngine.sniff(file, "config.slip")
         assertTrue(result.ok)
-        assertTrue(result.prettyJson.contains("My Slip Profile"))
-        assertTrue(result.prettyJson.contains("tunnel.example.com"))
+        assertTrue(result.prettyJson!!.contains("My Slip Profile"))
+        assertTrue(result.prettyJson!!.contains("tunnel.example.com"))
     }
 
     // ------------------------------------------------------------------
@@ -491,8 +491,8 @@ class SniffersTest {
 
         val result = SniffEngine.sniff(file, "profile.bpf")
         assertTrue(result.ok)
-        assertTrue(result.prettyJson.contains("My Sing-box"))
-        assertTrue(result.prettyJson.contains("sb.example.com"))
+        assertTrue(result.prettyJson!!.contains("My Sing-box"))
+        assertTrue(result.prettyJson!!.contains("sb.example.com"))
     }
 
     // ------------------------------------------------------------------
@@ -591,8 +591,8 @@ class SniffersTest {
 
         val result = SniffEngine.sniff(file, "config.ehi")
         assertTrue(result.ok)
-        assertTrue(result.prettyJson.contains("secret-user"))
-        assertTrue(result.prettyJson.contains("2"))
+        assertTrue(result.prettyJson!!.contains("secret-user"))
+        assertTrue(result.prettyJson!!.contains("2"))
     }
 
     private fun encodeConfigMessage(text: String): String {
@@ -615,7 +615,7 @@ class SniffersTest {
         val result = SniffEngine.sniff(file, "unknown.cfg")
         assertTrue(result.ok)
         assertTrue(result.formatName.contains("JSON"))
-        assertTrue(result.prettyJson.contains("plain.example.com"))
+        assertTrue(result.prettyJson!!.contains("plain.example.com"))
     }
 
     @Test
@@ -625,7 +625,7 @@ class SniffersTest {
             .toByteArray(Charsets.UTF_8)
         val result = SniffEngine.sniff(file, "unknown.cfg")
         assertTrue(result.ok)
-        assertTrue(result.prettyJson.contains("b64.example.com"))
+        assertTrue(result.prettyJson!!.contains("b64.example.com"))
     }
 
     @Test
