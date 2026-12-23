@@ -7,7 +7,7 @@
 //   GET  /healthz  -> health check
 // Scheduled (cron): self-heal webhook claim-if-empty.
 
-import { handleUpdate, ensureWebhook, tgToken } from './bot.js';
+import { handleUpdate, ensureWebhook, tgToken, notifyAdmin } from './bot.js';
 
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -53,7 +53,13 @@ export default {
       }
       let update;
       try { update = await request.json(); } catch (_e) { return json({ ok: false, error: 'bad json' }, 400); }
-      ctx.waitUntil(handleUpdate(env, update).catch(() => {}));
+      // Anti diam: error fatal tidak boleh ditelan senyap — catat + lapor admin.
+      ctx.waitUntil(
+        handleUpdate(env, update).catch((e) => {
+          console.error('handleUpdate fatal:', e && (e.stack || e.message || e));
+          return notifyAdmin(env, `⚠️ Update gagal diproses: ${e && e.message}`).catch(() => {});
+        }),
+      );
       return json({ ok: true });
     }
 
@@ -64,8 +70,10 @@ export default {
   },
 
   async scheduled(_event, env, ctx) {
+    // Self-heal tiap 10 menit: claim webhook kosong + pasang ulang saat
+    // webhook bermasalah (error terbaru dengan update menumpuk).
     ctx.waitUntil(
-      ensureWebhook(env, { claimIfEmpty: true })
+      ensureWebhook(env, { claimIfEmpty: true, selfHeal: true })
         .catch(() => {})
     );
   },

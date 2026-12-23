@@ -109,7 +109,6 @@ export function helpText() {
     '┃ 👥 <b>SUPPORT GRUP TELEGRAM</b>',
     '┃ Bot bisa digunakan langsung di grup',
     '┃ Telegram masing-masing.',
-    '┃',
     '┃ ⚙️ <b>CARA PENGGUNAAN</b>',
     '┃ 1. Tambahkan bot ke grup.',
     '┃ 2. Jadikan bot admin atau nonaktifkan',
@@ -123,7 +122,21 @@ export function helpText() {
     '┃ ✨ <b>Ris-Project</b>',
     '┃ 🔓 Sniff Config Premium',
     '┃ ⚡ Praktis • Cepat • Otomatis',
-    '╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━'
+    '╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━',
+  ].join('\n');
+}
+
+// Balasan singkat untuk pesan yang belum berisi config (anti diam).
+export function hintText() {
+  return [
+    'ⓘ <b>Pesan ini belum berisi config yang bisa dibaca.</b>',
+    '',
+    'Kirim salah satu:',
+    '• File config: .hc .ehi .dark .ziv .nm .hat .tls .v2box .slip .bpf',
+    '• Link: vmess / vless / trojan / ss / ssr / ssh / hysteria2 / tuic',
+    '• JSON / base64 / teks config',
+    '',
+    'Ketik /start untuk panduan lengkap.',
   ].join('\n');
 }
 

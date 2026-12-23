@@ -1,10 +1,20 @@
 // Logika bot Telegram — framework agnostic: dipakai oleh Cloudflare Worker
 // (src/worker.js) maupun server Node biasa (hosting live).
 // Perilaku: SEMUA file/link config di chat/grup otomatis di-sniff tanpa command.
+//
+// Mode ANTI DIAM / PAST RESPON:
+//  - Semua panggilan Telegram API di-retry otomatis (backoff + patuh retry_after
+//    saat 429 flood / 5xx / gangguan jaringan) → balasan tidak hilang diam-diam.
+//  - Balasan gagal karena pesan yang dibalas sudah dihapus → dikirim ulang
+//    tanpa reply.
+//  - HTML ditolak Telegram → otomatis fallback ke teks polos.
+//  - Command tak dikenal, teks biasa, dan file acak tetap dibalas (tidak senyap).
+//  - Saat kena limit anti-spam, user diberi tahu alasannya (bukan didiamkan).
+//  - Webhook di-self-heal oleh cron worker (termasuk saat error berulang).
 
 import { sniff, sniffText } from './engine/index.js';
 import { sanitizeText } from './engine/bytes.js';
-import { buildResultMessages, buildErrorMessages, helpText, escapeHtml } from './format.js';
+import { buildResultMessages, buildErrorMessages, helpText, hintText, escapeHtml } from './format.js';
 
 const KB = 1024;
 const MAX_FILE = 19 * 1024 * KB; // Bot API file download limit 20 MB, sisakan margin
@@ -17,6 +27,8 @@ const KNOWN_EXT = new Set([
 
 const LINK_RE = /\b(vmess|vless|trojan|ssr|ss|hysteria2|hysteria|tuic|ssh):\/\//i;
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 // Rate limit sederhana per chat (per-isolate; cukup untuk anti banjir).
 const floodMap = new Map();
 function flooded(chatId) {
@@ -26,6 +38,27 @@ function flooded(chatId) {
   w.n += 1;
   floodMap.set(chatId, w);
   return w.n > 12;
+}
+
+// Jangan diam saat kena limit: kasih tahu user alasannya (maks 1x / 30 detik / chat).
+const noticeMap = new Map();
+function floodNotice(env, chatId) {
+  const now = Date.now();
+  if (now - (noticeMap.get(chatId) || 0) < 30_000) return;
+  noticeMap.set(chatId, now);
+  sendMessage(
+    env,
+    chatId,
+    '⏳ <b>Anti-spam aktif:</b> lebih dari 12 config dalam 1 menit. Tunggu beberapa detik lalu kirim lagi — pesan Anda tidak hilang.',
+  ).catch(() => {});
+}
+
+// Identitas bot di-cache per-isolate (deteksi mention/reply di grup).
+let meCache = null;
+export async function botMe(env) {
+  if (meCache) return meCache;
+  meCache = await api(env, 'getMe', {});
+  return meCache;
 }
 
 // ---------------------------------------------------------------------------
@@ -38,22 +71,42 @@ export function tgToken(env) {
   return t;
 }
 
-export async function api(env, method, body) {
-  const res = await fetch(`https://api.telegram.org/bot${tgToken(env)}/${method}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body || {}),
-  });
+export async function api(env, method, body, attempt = 0) {
+  let res;
+  try {
+    res = await fetch(`https://api.telegram.org/bot${tgToken(env)}/${method}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body || {}),
+    });
+  } catch (e) {
+    // Jaringan berantakan → coba lagi, jangan biarkan balasan hilang.
+    if (attempt < 2) {
+      await sleep(500 * (attempt + 1));
+      return api(env, method, body, attempt + 1);
+    }
+    throw e;
+  }
   const json = await res.json().catch(() => ({}));
   if (!json.ok) {
+    const ra = json.parameters && Number(json.parameters.retry_after) > 0
+      ? Number(json.parameters.retry_after)
+      : 0;
+    const retriable = res.status === 429 || json.error_code === 429 || res.status >= 500;
+    if (retriable && attempt < 3) {
+      // Patuh retry_after dari Telegram (429), sisanya backoff pendek.
+      await sleep(Math.min(ra ? ra * 1000 + 250 : 400 * (attempt + 1), 10_000));
+      return api(env, method, body, attempt + 1);
+    }
     const err = new Error(`Telegram ${method} gagal: ${json.description || res.status}`);
     err.telegram = json;
+    err.status = res.status;
     throw err;
   }
   return json.result;
 }
 
-async function sendMessage(env, chatId, html, opts = {}) {
+async function sendMessage(env, chatId, html, opts = {}, attempt = 0) {
   let text = sanitizeText(html);
   if (text.length > MAX_MSG) {
     text = text.slice(0, MAX_MSG - 1);
@@ -72,10 +125,34 @@ async function sendMessage(env, chatId, html, opts = {}) {
   try {
     return await api(env, 'sendMessage', body);
   } catch (e) {
+    const desc = String((e.telegram && e.telegram.description) || e.message || '');
+    // Pesan yang dibalas sudah dihapus → kirim ulang tanpa reply.
+    if (attempt < 2 && opts.reply_to_message_id && /not found/i.test(desc)) {
+      const rest = { ...opts };
+      delete rest.reply_to_message_id;
+      return sendMessage(env, chatId, html, rest, attempt + 1);
+    }
     // Fallback: kalau HTML ditolak (mis. tag rusak), kirim versi teks polos
     // supaya hasil sniff TETAP sampai ke user.
-    const plain = text.replace(/<\/?(b|pre|i|code)>/g, '').slice(0, MAX_MSG);
-    return api(env, 'sendMessage', { chat_id: chatId, text: plain, disable_web_page_preview: true, ...opts, parse_mode: undefined });
+    if (attempt < 2 && /parse|entity|unsupported|tag/i.test(desc)) {
+      const plain = text.replace(/<\/?(b|pre|i|code)>/g, '').slice(0, MAX_MSG);
+      return sendMessage(env, chatId, plain, { ...opts, parse_mode: undefined }, attempt + 1);
+    }
+    throw e;
+  }
+}
+
+async function downloadFile(env, filePath, attempt = 0) {
+  try {
+    const dl = await fetch(`https://api.telegram.org/file/bot${tgToken(env)}/${filePath}`);
+    if (!dl.ok) throw new Error(`Unduhan file gagal: HTTP ${dl.status}`);
+    return new Uint8Array(await dl.arrayBuffer());
+  } catch (e) {
+    if (attempt < 1) {
+      await sleep(600);
+      return downloadFile(env, filePath, attempt + 1);
+    }
+    throw e;
   }
 }
 
@@ -97,7 +174,7 @@ export async function notifyAdmin(env, text) {
   try {
     await sendMessage(env, adminId, escapeHtml(text).slice(0, MAX_MSG));
   } catch (_e) {
-    // Admin belum pernah /start bot \u2192 Telegram menolak; abaikan.
+    // Admin belum pernah /start bot → Telegram menolak; abaikan.
   }
 }
 
@@ -106,7 +183,7 @@ export async function notifyAdmin(env, text) {
 // webhook-nya. Deploy workflow memanggil dengan force=true (ambil alih).
 // ---------------------------------------------------------------------------
 
-export async function ensureWebhook(env, { claimIfEmpty = false, force = false } = {}) {
+export async function ensureWebhook(env, { claimIfEmpty = false, force = false, selfHeal = false } = {}) {
   const base = String(env.WORKER_URL || '').replace(/\/+$/, '');
   const expected = `${base}/webhook`;
   const info = await api(env, 'getWebhookInfo', {});
@@ -116,7 +193,16 @@ export async function ensureWebhook(env, { claimIfEmpty = false, force = false }
     pending: info.pending_update_count || 0,
     lastError: info.last_error_message || null,
   };
-  if (force || (claimIfEmpty && !info.url)) {
+  let install = force || (claimIfEmpty && !info.url);
+  if (!install && selfHeal && info.url === expected) {
+    // Webhook terpasang tapi sehat lagi sakit: error terbaru + update menumpuk
+    // → pasang ulang supaya pesan yang tertahan tersalurkan lagi (anti diam).
+    const lastErrAt = info.last_error_date ? info.last_error_date * 1000 : 0;
+    if (lastErrAt && Date.now() - lastErrAt < 15 * 60_000 && (info.pending_update_count || 0) > 0) {
+      install = true;
+    }
+  }
+  if (install) {
     const params = {
       url: expected,
       allowed_updates: ['message'],
@@ -145,12 +231,13 @@ export async function handleUpdate(env, update) {
     if (msg.document) return await handleDocument(env, msg);
     const text = msg.text || msg.caption || '';
     if (text && LINK_RE.test(text)) return await handleText(env, msg, text);
+    if (text) return await handlePlain(env, msg, text);
   } catch (e) {
     const detail = `[${(msg.chat && (msg.chat.title || msg.chat.first_name)) || msg.chat?.id}] ${e.message}`;
     try {
-      await sendMessage(env, msg.chat.id, `\u26a0\ufe0f Terjadi kesalahan saat memproses. Lapor terkirim ke admin.`);
+      await sendMessage(env, msg.chat.id, '⚠️ Terjadi kesalahan saat memproses. Sudah dilaporkan ke admin — silakan kirim ulang.');
     } catch (_e2) { /* chat mungkin dibatalkan */ }
-    await notifyAdmin(env, `\u26a0\ufe0f Error bot sniff\n${detail.slice(0, 800)}`);
+    await notifyAdmin(env, `⚠️ Error bot sniff\n${detail.slice(0, 800)}`);
   }
 }
 
@@ -160,11 +247,25 @@ function baseName(name) {
 }
 
 async function handleCommand(env, msg) {
-  const cmd = (msg.text || '').split(/[\s@]/)[0].toLowerCase();
+  const token = (msg.text || '').trim().split(/\s+/)[0].toLowerCase();
+  const at = token.indexOf('@');
+  const cmd = at === -1 ? token : token.slice(0, at);
   const chatId = msg.chat.id;
   const isPrivate = msg.chat.type === 'private';
+
+  // /command@BotLain di grup bukan untuk bot ini → abaikan.
+  if (at !== -1) {
+    let uname = null;
+    try { uname = (await botMe(env)).username; } catch (_e) { /* getMe gagal → anggap untuk bot ini */ }
+    if (uname && token.slice(at + 1) !== String(uname).toLowerCase()) return;
+  }
+
   if (cmd === '/start' || cmd === '/help') {
     await sendMessage(env, chatId, helpText());
+    return;
+  }
+  if (cmd === '/ping') {
+    await sendMessage(env, chatId, '🏓 <b>Pong!</b> Bot online &amp; responsif.\nKirim file config atau link untuk di-sniff.');
     return;
   }
   if (cmd === '/id') {
@@ -181,15 +282,38 @@ async function handleCommand(env, msg) {
     await sendMessage(env, chatId, `<b>Webhook info:</b>\n<pre>${escapeHtml(JSON.stringify(info, null, 2))}</pre>`);
     return;
   }
-  // Command tak dikenal: di privat jawab bantuan, di grup diam.
-  if (isPrivate) await sendMessage(env, chatId, helpText());
+  // Command tak dikenal → tetap dibalas singkat (anti diam).
+  await sendMessage(env, chatId, `❓ Perintah <b>${escapeHtml(token)}</b> tidak dikenali.\nKetik /start untuk panduan lengkap.`);
 }
 
 async function handleText(env, msg, text) {
   const chatId = msg.chat.id;
-  if (flooded(chatId)) return;
+  if (flooded(chatId)) {
+    floodNotice(env, chatId);
+    return;
+  }
   const result = await sniffText(text, 'links.txt');
   await replyResult(env, msg, result);
+}
+
+// Teks biasa tanpa link config → di privat selalu dibalas panduan singkat.
+// Di grup hanya jika bot di-mention @username atau pesan itu reply ke bot
+// (percakapan grup biasa tidak dibalas supaya bot tidak jadi spammer).
+async function handlePlain(env, msg, text) {
+  const chatId = msg.chat.id;
+  const isPrivate = msg.chat.type === 'private';
+  if (!isPrivate) {
+    let me = null;
+    try { me = await botMe(env); } catch (_e) { /* identitas tidak diketahui → diam */ }
+    const uname = me && me.username ? String(me.username).toLowerCase() : null;
+    const mentioned = Boolean(uname && text.toLowerCase().includes('@' + uname));
+    const replyingToUs = Boolean(
+      me && msg.reply_to_message && msg.reply_to_message.from &&
+      msg.reply_to_message.from.id === me.id,
+    );
+    if (!mentioned && !replyingToUs) return;
+  }
+  await sendMessage(env, chatId, hintText());
 }
 
 async function handleDocument(env, msg) {
@@ -206,17 +330,29 @@ async function handleDocument(env, msg) {
     await sendMessage(env, chatId, `\ud83d\udcd6 File terlalu besar (${Math.round((doc.file_size || 0) / KB)} KB). Batas 20 MB.`);
     return;
   }
-  if (flooded(chatId)) return;
+  if (flooded(chatId)) {
+    floodNotice(env, chatId);
+    return;
+  }
 
   const file = await api(env, 'getFile', { file_id: doc.file_id });
   if (!file.file_path) throw new Error('getFile tidak mengembalikan file_path');
-  const dl = await fetch(`https://api.telegram.org/file/bot${tgToken(env)}/${file.file_path}`);
-  if (!dl.ok) throw new Error(`Unduhan file gagal: HTTP ${dl.status}`);
-  const bytes = new Uint8Array(await dl.arrayBuffer());
+  const bytes = await downloadFile(env, file.file_path);
 
   const result = await sniff(bytes, fileName);
 
-  if (!result.ok && !known && !isPrivate) return; // grup + file acak tak dikenal \u2192 diam
+  if (!result.ok && !known && !isPrivate) {
+    // Anti diam di grup: file acak tetap dibalas singkat, bukan didiamkan.
+    await sendMessage(
+      env,
+      chatId,
+      `📄 <b>${escapeHtml(fileName)}</b> bukan format config yang dikenali.\n` +
+      'Kirim file .hc .ehi .dark .ziv .nm .hat .tls .v2box .slip .bpf atau link config.',
+      { reply_to_message_id: msg.message_id },
+    );
+    return;
+  }
+  // Privat + file tak dikenal → kartu error lengkap + pratinjau HEX untuk investigasi.
   await replyResult(env, msg, result, true);
 }
 
