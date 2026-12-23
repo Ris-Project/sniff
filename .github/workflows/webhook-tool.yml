@@ -1,0 +1,56 @@
+name: Webhook Tool (diagnosa & pasang webhook bot)
+
+# Alat bantu tanpa token Cloudflare — cukup secret BOT_TOKEN yang sudah ada.
+# mode info  : lihat di mana webhook bot menunjuk sekarang (bot lama tinggal di mana).
+# mode force : pasang webhook ke URL worker (ambil alih dari instansi lama),
+#              dipakai SETELAH worker baru di-deploy lewat dashboard/Git connect.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'info = cek webhook | force = ambil alih webhook ke worker'
+        required: true
+        default: 'info'
+        type: choice
+        options:
+          - info
+          - force
+      worker_url:
+        description: 'URL worker untuk mode force (kosongkan = default)'
+        required: false
+        default: 'https://sniff.jsiwjsushehsuwhabwhsus.workers.dev'
+
+permissions:
+  contents: read
+
+jobs:
+  tool:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Diagnosa / pasang webhook Telegram
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          MODE: ${{ inputs.mode }}
+          WORKER_URL: ${{ inputs.worker_url }}
+        run: |
+          echo "== getMe (identitas bot) =="
+          curl -s "https://api.telegram.org/bot$BOT_TOKEN/getMe"
+          echo
+          echo "== getWebhookInfo (status webhook) =="
+          curl -s "https://api.telegram.org/bot$BOT_TOKEN/getWebhookInfo"
+          echo
+          if [ "$MODE" = "force" ]; then
+            URL="${WORKER_URL%/}/webhook"
+            echo "== setWebhook (ambil alih) ke $URL =="
+            curl -s "https://api.telegram.org/bot$BOT_TOKEN/setWebhook" \
+              --data-urlencode "url=$URL" \
+              --data-urlencode 'allowed_updates=["message"]' \
+              --data-urlencode "max_connections=40"
+            echo
+            echo "== getWebhookInfo setelah diambil alih =="
+            curl -s "https://api.telegram.org/bot$BOT_TOKEN/getWebhookInfo"
+            echo
+          fi
