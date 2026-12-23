@@ -10,3 +10,7 @@ captures/
 
 # Telegram worker
 telegram-worker/node_modules/
+
+# Node (root)
+node_modules/
+.wrangler/

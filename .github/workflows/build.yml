@@ -8,6 +8,9 @@ on:
     paths-ignore:
       - 'telegram-worker/**'
       - '.github/workflows/deploy-worker.yml'
+      - 'wrangler.toml'
+      - 'package.json'
+      - 'package-lock.json'
 
 permissions:
   contents: write

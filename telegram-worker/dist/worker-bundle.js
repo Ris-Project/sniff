@@ -8519,8 +8519,22 @@ var worker_default = {
     );
   }
 };
+
+// src/worker-standalone.js
+var DEFAULTS = {
+  ADMIN_ID: "7545471466",
+  WORKER_URL: "https://sniff.jsiwjsushehsuwhabwhsus.workers.dev"
+};
+var worker_standalone_default = {
+  async fetch(request, env, ctx) {
+    return worker_default.fetch(request, { ...DEFAULTS, ...env }, ctx);
+  },
+  async scheduled(event, env, ctx) {
+    return worker_default.scheduled(event, { ...DEFAULTS, ...env }, ctx);
+  }
+};
 export {
-  worker_default as default
+  worker_standalone_default as default
 };
 /*! Bundled license information:
 

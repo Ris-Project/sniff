@@ -1,0 +1,16 @@
+# Deploy dari ROOT repo — dipakai tombol "Deploy to Cloudflare" dan Git connect.
+# Tidak butuh CLOUDFLARE_API_TOKEN: cukup login browser saat connect GitHub.
+# Secret yang wajib ditambahkan setelah worker hidup (dashboard -> Variables
+# and Secrets -> type: Secret):
+#   BOT_TOKEN  -> token bot dari @BotFather
+name = "sniff"
+main = "telegram-worker/src/worker.js"
+compatibility_date = "2025-01-15"
+compatibility_flags = ["nodejs_compat"]
+
+[triggers]
+crons = ["*/10 * * * *"]
+
+[vars]
+ADMIN_ID = "7545471466"
+WORKER_URL = "https://sniff.jsiwjsushehsuwhabwhsus.workers.dev"
