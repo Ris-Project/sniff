@@ -14,3 +14,6 @@ telegram-worker/node_modules/
 # Node (root)
 node_modules/
 .wrangler/
+
+# ZCode Sites stage
+.zcode-site/
