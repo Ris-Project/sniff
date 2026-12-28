@@ -39,7 +39,7 @@ object SniffEngine {
     )
 
     /** `key: value` / `key = value` line used by plain-text config files. */
-    private val KEY_VALUE_LINE = Regex("^([\\w .\\-]{2,40})\\s*[:=]\\s*(\\S.*)$", RegexOption.MULTILINE)
+    internal val KEY_VALUE_LINE = Regex("^([\\w .\\-]{2,40})\\s*[:=]\\s*(\\S.*)$", RegexOption.MULTILINE)
 
     private fun allSniffers(): List<Pair<String, (ByteArray, String) -> SniffOutcome>> = listOf(
         "hc" to { b, f -> HC_MODERN.sniff(b, f) },
@@ -71,8 +71,17 @@ object SniffEngine {
     }
 
     fun sniff(bytes: ByteArray, fileName: String): SniffOutcome {
-        val ext = fileName.substringAfterLast('.', "").lowercase()
+        var dotIndex = fileName.lastIndexOf('.')
+        var ext = if (dotIndex == -1) "" else fileName.substring(dotIndex + 1).lowercase()
+        // Ekstensi ganda: config.ktr.txt → perlakukan sebagai .ktr (daftar
+        // referensi memakai pola ".ktr dan .ktr.txt").
+        if (ext == "txt" && dotIndex > 0) {
+            val dot2 = fileName.substring(0, dotIndex).lastIndexOf('.')
+            val inner = if (dot2 >= 0) fileName.substring(dot2 + 1, dotIndex).lowercase() else ""
+            if (FileFormats.appForExt(inner) != null) ext = inner
+        }
         val order = orderFor(ext)
+        val extLabel = FileFormats.fileLabelForExt(ext)
 
         val attempts = buildList {
             add(bytes)
@@ -82,6 +91,7 @@ object SniffEngine {
         }
 
         var primaryError: String? = null
+        var passwordError: String? = null
         val tried = linkedSetOf<String>()
         for ((attemptIndex, candidate) in attempts.withIndex()) {
             val triedThisPass = linkedSetOf<String>()
@@ -93,13 +103,28 @@ object SniffEngine {
                     return finish(handler(candidate, fileName))
                 } catch (e: DecryptionException) {
                     if (attemptIndex == 0 && primaryError == null) primaryError = e.message
+                    if (passwordError == null && e.message?.contains(
+                            "Export V2Box ini diproteksi password", ignoreCase = true) == true
+                    ) passwordError = e.message
                 } catch (e: Exception) {
                     if (attemptIndex == 0 && primaryError == null) primaryError = e.message
                 }
             }
 
-            // Last resort: maybe the file is simply not encrypted.
-            sniffPlain(candidate, fileName)?.let { return finish(it) }
+            // Last resort: maybe the file is simply not encrypted. KECUALI file
+            // yang terdeteksi diproteksi password user — isi terenkripsi tidak
+            // boleh bocor sebagai "JSON biasa".
+            sniffPlain(candidate, fileName, extLabel)?.let { plain ->
+                if (passwordError == null) return finish(plain)
+                return SniffOutcome(
+                    ok = false,
+                    formatName = "Tidak dikenali",
+                    fileName = fileName,
+                    sizeBytes = bytes.size,
+                    message = passwordError,
+                    rawPreview = null
+                )
+            }
         }
 
         val repairNote = if (attempts.size > 1) {
@@ -114,9 +139,13 @@ object SniffEngine {
                 "\n\nSemua mesin dekripsi sudah dicoba satu per satu: " +
                 tried.joinToString(", ") +
                 repairNote +
-                "\n\nFormat yang didukung: .hc (modern HCX4/n11/n15/n19 + legacy 810 + content + " +
-                "CJK-AES), .ehi, .dark, .ziv, .nm, .hat, .tls, .v2box, .slip, .bpf. File mungkin " +
-                "dibuat app versi lebih baru, diproteksi password/HWID, atau format lain lagi.",
+                "\n\nFormat yang didukung: .hc (modern HCX4/n11/n15/n19 + legacy + CJK-AES), " +
+                ".ehi, .dark/.dt, .ziv, .nm, .hat, .tls, .v2box, .slip, .bpf, .ktr, .nad, " +
+                ".xveon/.xvn, .npvs, .npvt, .1ftnl, .ssc, .sip, .tnl, .v2, .sa, .st, .rr, " +
+                ".nx, .nv, .pkconfig, .cld, .kozel, .lwk, .ct, .idl — plus semua link/URI " +
+                "(vmess, vless, trojan, ss, ssh, zivpn://, dark://, nad://, nm-*, dll). " +
+                "File mungkin dibuat app versi lebih baru, diproteksi password/HWID, " +
+                "atau format enkripsi lain lagi.",
             rawPreview = Crypto.rawPreview(bytes)
         )
     }
@@ -167,15 +196,19 @@ object SniffEngine {
      * `key: value` lines, `[crlf]` payloads). Encrypted blobs that happen to
      * survive a UTF-8 decode are full of mojibake and are rejected here, so
      * they can never again be presented as "Teks config (tidak terenkripsi)".
+     *
+     * extLabel = nama aplikasi dari ekstensi (mis. "KPN Tunnel Revolution
+     * (.ktr)") — dipakai sebagai formatName supaya hasil menyebut aplikasi
+     * aslinya sesuai daftar referensi.
      */
-    private fun sniffPlain(bytes: ByteArray, fileName: String): SniffOutcome? {
+    private fun sniffPlain(bytes: ByteArray, fileName: String, extLabel: String? = null): SniffOutcome? {
         val gson = GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create()
 
         val text = Crypto.utf8OrNull(bytes)
         if (text != null && text.isNotBlank() && Crypto.isMostlyAsciiPrintable(text)) {
             classifyPlainText(
                 text.trim(), gson, base64Wrapped = false,
-                fileName = fileName, sizeBytes = bytes.size
+                fileName = fileName, sizeBytes = bytes.size, extLabel = extLabel
             )?.let { return it }
         }
 
@@ -190,7 +223,7 @@ object SniffEngine {
                 if (innerTrim.isNotBlank() && Crypto.isMostlyAsciiPrintable(innerTrim)) {
                     classifyPlainText(
                         innerTrim, gson, base64Wrapped = true,
-                        fileName = fileName, sizeBytes = bytes.size
+                        fileName = fileName, sizeBytes = bytes.size, extLabel = extLabel
                     )?.let { return it }
                 }
             } catch (_: Exception) {
@@ -206,22 +239,23 @@ object SniffEngine {
         gson: Gson,
         base64Wrapped: Boolean,
         fileName: String,
-        sizeBytes: Int
+        sizeBytes: Int,
+        extLabel: String? = null
     ): SniffOutcome? {
         // 1. JSON document
         if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
             try {
                 JsonParser.parseString(trimmed)
                 val prefix = if (base64Wrapped) "Base64 → JSON (tanpa enkripsi)" else "JSON biasa (tidak terenkripsi)"
-                return plainJsonOutcome(trimmed, prefix, gson, fileName, sizeBytes)
+                return plainJsonOutcome(trimmed, prefix, gson, fileName, sizeBytes, extLabel)
             } catch (_: Exception) {
                 // not valid JSON after all
             }
         }
 
-        // 2. Tunnel share links (vmess://, vless://, trojan://, ss://, ...)
+        // 2. Tunnel share links (vmess://, vless://, zivpn://, nad://, nm-*, ...)
         val links = ShareLinkParser.findLinks(trimmed)
-        if (links.isNotEmpty()) return linkOutcome(links, trimmed, gson, fileName, sizeBytes)
+        if (links.isNotEmpty()) return linkOutcome(links, trimmed, gson, fileName, sizeBytes, extLabel)
 
         // 3. key: value / key = value style config text (HTTP Injector style)
         val kvLines = KEY_VALUE_LINE.findAll(trimmed).toList()
@@ -232,15 +266,20 @@ object SniffEngine {
             }
             val label =
                 if (base64Wrapped) "Base64 → teks config (tanpa enkripsi)" else "Teks config (tidak terenkripsi)"
-            return plainRowsOutcome(rows, trimmed, label, gson, fileName, sizeBytes)
+            return plainRowsOutcome(rows, trimmed, label, gson, fileName, sizeBytes, extLabel)
         }
 
-        // 4. Raw payload text with [crlf] markers
+        // 4. Raw payload text with [crlf] markers — baris key:value di sekitar
+        //    payload (proxy:, sni:, user:, ...) ikut dirangkul.
         if (trimmed.contains("[crlf]", ignoreCase = true) || trimmed.contains("[lf]", ignoreCase = true)) {
-            val rows = listOf("payload" to trimmed.take(600))
+            val rows = kvLines.take(20).map { match ->
+                val key = match.groupValues[1].trim().lowercase().replace(' ', '_')
+                key to match.groupValues[2].trim().take(4000)
+            }.toMutableList()
+            if (rows.none { it.first == "payload" }) rows.add("payload" to trimmed.take(600))
             val label =
                 if (base64Wrapped) "Base64 → payload (tanpa enkripsi)" else "Payload mentah (tanpa enkripsi)"
-            return plainRowsOutcome(rows, trimmed, label, gson, fileName, sizeBytes)
+            return plainRowsOutcome(rows, trimmed, label, gson, fileName, sizeBytes, extLabel)
         }
         return null
     }
@@ -250,7 +289,8 @@ object SniffEngine {
         label: String,
         gson: Gson,
         fileName: String,
-        sizeBytes: Int
+        sizeBytes: Int,
+        extLabel: String? = null
     ): SniffOutcome {
         val pretty = try {
             gson.toJson(JsonParser.parseString(json))
@@ -259,7 +299,7 @@ object SniffEngine {
         }
         return SniffOutcome(
             ok = true,
-            formatName = label,
+            formatName = extLabel ?: label,
             fileName = fileName,
             sizeBytes = sizeBytes,
             keyInfo = "Tanpa enkripsi",
@@ -274,7 +314,8 @@ object SniffEngine {
         fullText: String,
         gson: Gson,
         fileName: String,
-        sizeBytes: Int
+        sizeBytes: Int,
+        extLabel: String? = null
     ): SniffOutcome {
         val parsed = links.take(10).map { link ->
             val fields = ShareLinkParser.parseLink(link)
@@ -315,7 +356,7 @@ object SniffEngine {
         }
         return SniffOutcome(
             ok = true,
-            formatName = ShareLinkParser.fileLabel(links),
+            formatName = extLabel ?: ShareLinkParser.fileLabel(links),
             fileName = fileName,
             sizeBytes = sizeBytes,
             keyInfo = "Tanpa enkripsi",
@@ -331,9 +372,10 @@ object SniffEngine {
         label: String,
         gson: Gson,
         fileName: String,
-        sizeBytes: Int
+        sizeBytes: Int,
+        extLabel: String? = null
     ): SniffOutcome {
-        val doc = linkedMapOf<String, Any?>("format" to label)
+        val doc = linkedMapOf<String, Any?>("format" to (extLabel ?: label))
         rows.forEach { (key, value) ->
             val uniqueKey = if (doc.containsKey(key)) "$key (2)" else key
             doc[uniqueKey] = value
@@ -346,7 +388,7 @@ object SniffEngine {
         }
         return SniffOutcome(
             ok = true,
-            formatName = label,
+            formatName = extLabel ?: label,
             fileName = fileName,
             sizeBytes = sizeBytes,
             keyInfo = "Tanpa enkripsi",

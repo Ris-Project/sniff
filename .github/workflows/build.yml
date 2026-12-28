@@ -114,9 +114,13 @@ jobs:
 
             Unit test sniffer dijalankan dulu oleh CI (testDebugUnitTest) sebelum APK dirakit.
 
-            Sniffer config tunnel: `.hc` HTTP Custom (legacy + HCX1/HCCFG), `.ehi` HTTP Injector,
-            `.dark` Dark Tunnel, `.ziv` ZIVPN Tunnel, `.nm` NetMod, `.hat` HA Tunnel Plus,
-            `.tls` TLS Tunnel, `.v2box` V2Box, `.slip` SlipNet, `.bpf` sing-box profile.
-            Config tidak terenkripsi (JSON / base64 / teks) juga ditampilkan otomatis.
+            Cakupan format mengikuti daftar referensi @fzdecrypter_bot — 28 format file:
+            `.hc` (semua generasi), `.ktr`, `.nad`, `.xveon`/`.xvn`, `.v2box` (±password),
+            `.npvs`, `.npvt`, `.1ftnl`, `.tls`, `.hat`, `.ssc`, `.sip`, `.dark`/`.dt`, `.ehi`,
+            `.tnl`, `.v2`, `.nm`, `.ziv`, `.sa`/`.st`, `.rr`, `.nx`, `.nv`, `.pkconfig`, `.cld`,
+            `.kozel`, `.lwk`, `.ct`, `.idl` — plus 13 kelompok skema URI: v2box://, nad://,
+            NADIA_SEC_V2:/NADIA_SEC_PW2:, xveon://, xvn1:, tls://, 1ftunnel://, zivpn://,
+            dark://, npvt-ssh://, nm-*, svpn4:/surya://, nxvpn://, nv://, klmpk://.
+            Ekstensi ganda (.ktr.txt, .sa.txt) dikenali sebagai ekstensi aslinya.
           files: apks/*.apk
           prerelease: false

@@ -11,10 +11,16 @@ package com.risproject.sniff.sniff
 object ShareLinkParser {
 
     private val LINK_REGEX = Regex(
-        "(?i)\\b(vmess|vless|trojan|ss|ssr|ssh|sftp|socks|socks5|hysteria|hysteria2|hy2|tuic|juicity|naive|snell|mieru)://[^\\s\"'<>]+"
+        "(?i)\\b(vmess|vless|trojan|ss|ssr|ssh|sftp|socks|socks5|hysteria|hysteria2|hy2|tuic|juicity|naive|snell|mieru|v2box|nad|xveontunnel|xveon|xvn|npvt-ssh|1ftunnel|zivpn|tls|darktunnel|dark|dtunnel|dt|nxvpn|nv|klmpk)://[^\\s\"'<>]+|\\b(nm-[a-z0-9_-]+)://[^\\s\"'<>]+|\\b(nadia_sec_v2|nadia_sec_pw2|xvn1|svpn4|surya[a-z0-9_-]*):[^\\s\"'<>]+"
     )
 
     private val BOOLISH = Regex("^(1|true|yes)$")
+
+    /**
+     * Skema dari sebuah link: "://" atau titik dua (NADIA_SEC_V2:, svpn4:).
+     */
+    private fun schemeOf(link: String): String =
+        if ("://" in link) link.substringBefore("://") else link.substringBefore(":")
 
     /** All raw share links found in [text], in order, deduplicated. */
     fun findLinks(text: String): List<String> =
@@ -22,7 +28,7 @@ object ShareLinkParser {
 
     /** Human label for the whole file, e.g. "Link vmess (3 link)". */
     fun fileLabel(links: List<String>): String {
-        val schemes = links.map { it.substringBefore("://").lowercase() }.distinct()
+        val schemes = links.map { schemeOf(it).lowercase() }.distinct()
         val schemePart = when {
             schemes.isEmpty() -> "tunnel"
             schemes.size == 1 -> schemes[0]
@@ -35,7 +41,7 @@ object ShareLinkParser {
     /** Parsed fields of one link, ordered; never empty. */
     fun parseLink(rawLink: String): List<Pair<String, String>> {
         val link = rawLink.trim()
-        val scheme = link.substringBefore("://").lowercase()
+        val scheme = schemeOf(link).lowercase()
         val rows: List<Pair<String, String>> = try {
             when (scheme) {
                 "vmess" -> parseVmess(link)
@@ -45,12 +51,140 @@ object ShareLinkParser {
                 "ss" -> parseSs(link)
                 "ssr" -> parseSsr(link)
                 "ssh", "sftp" -> parseSsh(link)
-                else -> parseGenericUri(link)
+                "v2box", "nad", "nadia_sec_v2", "nadia_sec_pw2", "xveontunnel", "xveon", "xvn",
+                "xvn1", "npvt-ssh", "1ftunnel", "zivpn", "tls", "darktunnel", "dark", "dtunnel",
+                "dt", "svpn4", "nxvpn", "nv", "klmpk" -> parseCustomScheme(link)
+                else ->
+                    if (Regex("^nm-[a-z0-9_-]+$").matches(scheme) || Regex("^surya[a-z0-9_-]*$").matches(scheme)) {
+                        parseCustomScheme(link)
+                    } else {
+                        parseGenericUri(link)
+                    }
             }
         } catch (_: Exception) {
             emptyList()
         }
         if (rows.isNotEmpty()) return rows
+        return listOf("raw" to link.take(300))
+    }
+
+    // ------------------------------------------------------------------
+    // Skema kustom aplikasi tunnel: v2box://, nad://, NADIA_SEC_V2:, xveon://,
+    // xvn1:, npvt-ssh://, 1ftunnel://, zivpn://, tls://, dark://, dtunnel://,
+    // dt://, nm-*, svpn4:, surya://, nxvpn://, nv://, klmpk://. Isinya biasanya
+    // JSON, base64 dari JSON/teks, atau parameter — dibuka berlapis-lapis
+    // sampai dapat, semua field tampil.
+    // ------------------------------------------------------------------
+
+    private fun parseCustomScheme(link: String): List<Pair<String, String>> {
+        val scheme = schemeOf(link).lowercase()
+        val body = if ("://" in link) link.substringAfter("://") else link.substringAfter(":")
+        val rows = linkedMapOf<String, String>()
+        fun put(label: String, value: String?) {
+            if (!value.isNullOrEmpty() && value.isNotBlank()) rows[label] = value.take(600)
+        }
+
+        put("app", FileFormats.appForLink(scheme) ?: scheme)
+        put("protocol", scheme)
+
+        val main = body.substringBefore("#").trim()
+        val rawCandidates = mutableListOf(main)
+        val urlDecoded = urlDecode(main)
+        if (urlDecoded != main) rawCandidates.add(urlDecoded.trim())
+        // Bentuk "param=BASE64" (mis. dark://initconfig=...) — coba bagian
+        // setelah "=" pertama; query ?config=... → nilai param jadi kandidat.
+        if ("=" in main && "&" !in main && "?" !in main) {
+            rawCandidates.add(urlDecode(main.substringAfter("=", "")).trim())
+        }
+        if ("?" in main) {
+            for (pair in main.substringAfter("?", "").split("&")) {
+                val value = urlDecode(pair.substringAfter("=", missingDelimiterValue = ""))
+                if (value.isNotBlank()) rawCandidates.add(value.trim())
+            }
+        }
+        // Perluas satu tingkat: kandidat berbentuk base64 → teks aslinya.
+        val candidates = mutableListOf<String>()
+        for (candidate in rawCandidates) {
+            if (candidate.isEmpty() || candidates.contains(candidate)) continue
+            candidates.add(candidate)
+            if (candidate.length > 8 && candidate.matches(Regex("[A-Za-z0-9+/_\\-=]+"))) {
+                val inner = runCatching {
+                    Crypto.utf8OrNull(Crypto.decodeBase64Flexible(candidate))
+                }.getOrNull()?.trim()
+                if (!inner.isNullOrEmpty() && !candidates.contains(inner)) candidates.add(inner)
+            }
+        }
+
+        for (candidate in candidates) {
+            // 1. JSON langsung
+            if (candidate.startsWith("{") || candidate.startsWith("[")) {
+                try {
+                    com.google.gson.JsonParser.parseString(candidate)
+                    val fields = SniffEngine.interestingRows(candidate, 60)
+                    if (fields.isNotEmpty()) {
+                        for ((key, value) in fields) {
+                            if (key.lowercase() != "app" && key.lowercase() != "protocol") put(key, value)
+                        }
+                        return rows.toList()
+                    }
+                } catch (_: Exception) {
+                    // bukan JSON — lanjut
+                }
+            }
+            // 2. Baris key: value / key = value
+            val kv = SniffEngine.KEY_VALUE_LINE.findAll(candidate).toList()
+            if (kv.size >= 2) {
+                val seen = mutableSetOf<String>()
+                for (match in kv.take(60)) {
+                    val key = match.groupValues[1].trim().lowercase().replace(' ', '_')
+                    if (key == "app" || key == "protocol" || !seen.add(key)) continue
+                    put(key, match.groupValues[2].trim())
+                }
+                return rows.toList()
+            }
+            // 3. Kandidat berbentuk link tunnel (hasil param config=...)
+            if (Regex("^[a-z][a-z0-9_-]{1,30}://", RegexOption.IGNORE_CASE).containsMatchIn(candidate)) {
+                put("config", candidate)
+                return rows.toList()
+            }
+            // 4. Teks payload mentah ([crlf], snippet HTTP, dsb.)
+            val lower = candidate.lowercase()
+            if (lower.contains("[crlf]") || lower.contains("[lf]") || lower.contains("http")) {
+                put("payload", candidate)
+                return rows.toList()
+            }
+        }
+
+        // 5. host:port@user:pass — bentuk NPVT-SSH (host:port di depan @)
+        if (scheme == "npvt-ssh" && "@" in main) {
+            val hostPort = main.substringBefore("@")
+            val userInfo = main.substringAfter("@")
+            put("address", stripBrackets(hostPort.substringBeforeLast(":")))
+            val port = hostPort.substringAfterLast(":", missingDelimiterValue = "")
+            if (port.isNotEmpty()) put("port", port)
+            put("user", urlDecode(userInfo.substringBefore(":")).take(200))
+            val pass = userInfo.substringAfter(":", missingDelimiterValue = "")
+            if (pass.isNotEmpty()) put("password", urlDecode(pass).take(400))
+            return rows.toList()
+        }
+        // 5b. user:pass@host:port
+        if ("@" in main && Regex(":\\d+").containsMatchIn(main)) {
+            val userInfo = main.substringBefore("@")
+            val hostPort = main.substringAfterLast("@")
+            put("user", urlDecode(userInfo.substringBefore(":")).take(200))
+            val pass = userInfo.substringAfter(":", missingDelimiterValue = "")
+            if (pass.isNotEmpty()) put("password", urlDecode(pass).take(400))
+            put("address", stripBrackets(hostPort.substringBeforeLast(":")))
+            val port = hostPort.substringAfterLast(":", missingDelimiterValue = "")
+            if (port.isNotEmpty()) put("port", port)
+            return rows.toList()
+        }
+
+        if (main.isNotEmpty()) {
+            // Tampilkan kandidat paling terbuka (hasil dekode) kalau ada.
+            put("raw", candidates.lastOrNull() ?: main)
+        }
+        if (rows.isNotEmpty()) return rows.toList()
         return listOf("raw" to link.take(300))
     }
 
@@ -269,8 +403,8 @@ object ShareLinkParser {
     }
 
     private fun parseGenericUri(link: String): List<Pair<String, String>> {
-        val scheme = link.substringBefore("://").lowercase()
-        val body = link.substringAfter("://")
+        val scheme = schemeOf(link).lowercase()
+        val body = if ("://" in link) link.substringAfter("://") else link.substringAfter(":")
         val fragment = body.substringAfter("#", "").trim()
         val authority = body.substringBefore("?").substringBefore("#")
         val userInfo = authority.substringBefore("@", missingDelimiterValue = "")

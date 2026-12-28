@@ -430,7 +430,7 @@ private fun SniffScreen(intentState: MutableState<Intent?>) {
                     )
                 }
                 Spacer(Modifier.height(14.dp))
-                SectionHeader("FORMAT DIDUKUNG", "10 FORMAT")
+                SectionHeader("FORMAT DIDUKUNG", "28 FORMAT")
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     FormatChip(".hc")
@@ -447,10 +447,45 @@ private fun SniffScreen(intentState: MutableState<Intent?>) {
                     FormatChip(".slip")
                     FormatChip(".bpf")
                 }
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FormatChip(".ktr")
+                    FormatChip(".nad")
+                    FormatChip(".xveon")
+                    FormatChip(".npvs")
+                    FormatChip(".npvt")
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FormatChip(".1ftnl")
+                    FormatChip(".ssc")
+                    FormatChip(".sip")
+                    FormatChip(".tnl")
+                    FormatChip(".v2")
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FormatChip(".sa/.st")
+                    FormatChip(".rr")
+                    FormatChip(".nx")
+                    FormatChip(".nv")
+                    FormatChip(".cld")
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FormatChip(".pkconfig")
+                    FormatChip(".kozel")
+                    FormatChip(".lwk")
+                    FormatChip(".ct")
+                    FormatChip(".idl")
+                }
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = "Link vmess / vless / trojan / ss / ssr / ssh / hysteria2 / tuic dan " +
-                        "config JSON / base64 / teks juga otomatis dibaca lengkap.",
+                    text = "Link vmess / vless / trojan / ss / ssr / ssh / hysteria2 / tuic, " +
+                        "skema zivpn:// / nad:// / xveon:// / tls:// / 1ftunnel:// / dark:// / " +
+                        "npvt-ssh:// / nm-* / svpn4: / nxvpn:// / nv:// / klmpk://, dan " +
+                        "config JSON / base64 / teks juga otomatis dibaca lengkap. " +
+                        "File .ktr.txt dan .sa.txt dikenali sebagai ekstensi aslinya.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

@@ -1,8 +1,8 @@
 # Sniff Config
 
-APK Android untuk membuka paksa file config tunnel terkunci, langsung dari HP, tanpa membuka aplikasi tunnel-nya. v2.8.0: **cakupan format mengikuti referensi @fzdecrypter_bot — 28 format file + 13 kelompok link/URI, perintah /format, /batal (sesi password), /bc (broadcast admin)**, hasil sniff lengkap 100% (semua field tampil, tidak ada yang difilter), format akun gaya aplikasi tunnel, link vless/vmess/trojan utuh, tombol SALIN AKUN di bot & APK.
+APK Android untuk membuka paksa file config tunnel terkunci, langsung dari HP, tanpa membuka aplikasi tunnel-nya. v2.9.0: **APK & bot sama-sama mengikuti daftar referensi @fzdecrypter_bot — 28 format file + 13 kelompok skema URI**, hasil sniff lengkap 100% (semua field tampil), format akun gaya aplikasi tunnel, tombol SALIN AKUN.
 
-## Cakupan format ala bot referensi (v2.8.0)
+## Cakupan format ala bot referensi (v2.8.0 bot, v2.9.0 APK)
 
 Daftar format file & link/URI yang didukung kini mengikuti daftar referensi
 grup @fzstoresniffconfig (28 format file: .hc, .ktr, .nad, .xveon/.xvn, .v2box,
@@ -17,7 +17,8 @@ nxvpn://, nv://, klmpk://). Ketik `/format` di bot untuk daftar lengkap.
   sesuai daftar — mis. `config.ktr` → "KPN Tunnel Revolution (.ktr)".
 - Ekstensi ganda `.ktr.txt` dikenali sebagai `.ktr`.
 - File yang diproteksi password user (mis. export V2Box) memicu **sesi input
-  password** di chat pribadi; `/batal` membatalkan.
+  password** di chat pribadi; `/batal` membatalkan. Di APK, file semacam ini
+  tidak pernah bocor sebagai "JSON biasa" — ditampilkan sebagai pesan password.
 - Sesi password & daftar grup broadcast disimpan di KV Cloudflare (binding
   `STORE`, dibuat otomatis oleh deploy workflow); tanpa KV bot tetap berjalan
   dengan memori isolate.
