@@ -14,7 +14,14 @@
 
 import { sniff, sniffText } from './engine/index.js';
 import { sanitizeText } from './engine/bytes.js';
-import { buildResultMessages, buildErrorMessages, helpText, hintText, escapeHtml } from './format.js';
+import {
+  buildResultMessages,
+  buildErrorMessages,
+  buildAccountsMessage,
+  helpText,
+  hintText,
+  escapeHtml,
+} from './format.js';
 
 const KB = 1024;
 const MAX_FILE = 19 * 1024 * KB; // Bot API file download limit 20 MB, sisakan margin
@@ -156,16 +163,40 @@ async function downloadFile(env, filePath, attempt = 0) {
   }
 }
 
-async function sendJsonDocument(env, chatId, fileName, jsonText, replyTo) {
+async function sendTextDocument(env, chatId, fileName, text, replyTo, caption, mime) {
   const form = new FormData();
   form.append('chat_id', String(chatId));
-  form.append('caption', sanitizeText(`\ud83d\uddc2\ufe0f JSON lengkap \u2014 ${fileName}`).slice(0, 200));
+  form.append('caption', sanitizeText(caption).slice(0, 200));
   if (replyTo) form.append('reply_to_message_id', String(replyTo));
-  form.append('document', new Blob([sanitizeText(jsonText)], { type: 'application/json' }), sanitizeText(fileName).replace(/[\r\n]/g, '_'));
+  form.append('document', new Blob([sanitizeText(text)], { type: mime }), sanitizeText(fileName).replace(/[\r\n]/g, '_'));
   const res = await fetch(`https://api.telegram.org/bot${tgToken(env)}/sendDocument`, { method: 'POST', body: form });
   const json = await res.json().catch(() => ({}));
   if (!json.ok) throw new Error(`sendDocument gagal: ${json.description || res.status}`);
   return json.result;
+}
+
+async function sendJsonDocument(env, chatId, fileName, jsonText, replyTo) {
+  return sendTextDocument(
+    env,
+    chatId,
+    fileName,
+    jsonText,
+    replyTo,
+    `\ud83d\uddc2\ufe0f JSON lengkap \u2014 ${fileName}`,
+    'application/json',
+  );
+}
+
+async function sendAccountsDocument(env, chatId, fileName, text, replyTo) {
+  return sendTextDocument(
+    env,
+    chatId,
+    fileName,
+    text,
+    replyTo,
+    `\ud83d\udd17 Akun lengkap \u2014 ${fileName}`,
+    'text/plain',
+  );
 }
 
 export async function notifyAdmin(env, text) {
@@ -362,6 +393,14 @@ async function replyResult(env, msg, result, isErrorCard = false) {
   if (result.ok) {
     const { cardHtml, jsonHtml, jsonDoc } = buildResultMessages(result);
     await sendMessage(env, chatId, cardHtml, { reply_to_message_id: replyTo });
+    // Akun menyatu: semua akun (vmess, ssh, dll) dalam SATU pesan polos agar
+    // gampang disalin sekaligus. Terlalu panjang → dikirim sebagai .txt.
+    const accounts = buildAccountsMessage(result);
+    if (accounts && accounts.html) {
+      await sendMessage(env, chatId, accounts.html);
+    } else if (accounts && accounts.docText) {
+      await sendAccountsDocument(env, chatId, accounts.docName, accounts.docText, replyTo);
+    }
     if (jsonHtml) {
       await sendMessage(env, chatId, jsonHtml);
     } else if (jsonDoc) {

@@ -90,7 +90,7 @@ object SniffEngine {
                 tried.add(which)
                 val handler = allSniffers().firstOrNull { it.first == which }?.second ?: continue
                 try {
-                    return handler(candidate, fileName)
+                    return finish(handler(candidate, fileName))
                 } catch (e: DecryptionException) {
                     if (attemptIndex == 0 && primaryError == null) primaryError = e.message
                 } catch (e: Exception) {
@@ -99,7 +99,7 @@ object SniffEngine {
             }
 
             // Last resort: maybe the file is simply not encrypted.
-            sniffPlain(candidate, fileName)?.let { return it }
+            sniffPlain(candidate, fileName)?.let { return finish(it) }
         }
 
         val repairNote = if (attempts.size > 1) {
@@ -119,6 +119,21 @@ object SniffEngine {
                 "dibuat app versi lebih baru, diproteksi password/HWID, atau format lain lagi.",
             rawPreview = Crypto.rawPreview(bytes)
         )
+    }
+
+    /**
+     * Setiap hasil sukses dibekali `accounts`: semua akun tunnel (vmess, ssh,
+     * dll) menyatu jadi daftar baris siap salin. Ekstraksi tidak boleh pernah
+     * menggagalkan sniff.
+     */
+    private fun finish(outcome: SniffOutcome): SniffOutcome {
+        if (!outcome.ok) return outcome
+        val accounts = try {
+            AccountExtractor.extract(outcome)
+        } catch (_: Exception) {
+            emptyList()
+        }
+        return outcome.copy(accounts = accounts)
     }
 
     /**
@@ -249,7 +264,8 @@ object SniffEngine {
             sizeBytes = sizeBytes,
             keyInfo = "Tanpa enkripsi",
             summary = interestingRows(json),
-            prettyJson = pretty
+            prettyJson = pretty,
+            plainText = json.take(200_000)
         )
     }
 
@@ -290,7 +306,8 @@ object SniffEngine {
             sizeBytes = sizeBytes,
             keyInfo = "Tanpa enkripsi",
             summary = summary,
-            prettyJson = pretty
+            prettyJson = pretty,
+            plainText = fullText.take(200_000)
         )
     }
 
@@ -320,7 +337,8 @@ object SniffEngine {
             sizeBytes = sizeBytes,
             keyInfo = "Tanpa enkripsi",
             summary = rows,
-            prettyJson = pretty
+            prettyJson = pretty,
+            plainText = fullText.take(200_000)
         )
     }
 

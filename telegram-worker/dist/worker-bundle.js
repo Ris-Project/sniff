@@ -28,9 +28,9 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
   mod
 ));
 
-// node_modules/aes-js/index.js
+// telegram-worker/node_modules/aes-js/index.js
 var require_aes_js = __commonJS({
-  "node_modules/aes-js/index.js"(exports, module) {
+  "telegram-worker/node_modules/aes-js/index.js"(exports, module) {
     (function(root) {
       "use strict";
       function checkInt(value) {
@@ -585,7 +585,7 @@ var require_aes_js = __commonJS({
   }
 });
 
-// src/engine/bytes.js
+// telegram-worker/src/engine/bytes.js
 function hexDecode(value) {
   const clean3 = value.split("").filter((c) => c !== " " && c !== "\n" && c !== "\r" && c !== "	").join("");
   if (clean3.length % 2 !== 0) throw new Error("hex string has odd length");
@@ -643,6 +643,20 @@ function sanitizeText(text) {
     else if (code === 65534 || code === 65535) out += "\uFFFD";
     else if (code < 32 && code !== 9 && code !== 10 && code !== 13) {
     } else out += ch;
+  }
+  return out;
+}
+var B64_STD = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+function base64Encode(data) {
+  let out = "";
+  for (let i = 0; i < data.length; i += 3) {
+    const b0 = data[i];
+    const b1 = i + 1 < data.length ? data[i + 1] : -1;
+    const b2 = i + 2 < data.length ? data[i + 2] : -1;
+    out += B64_STD[b0 >> 2];
+    out += B64_STD[(b0 & 3) << 4 | (b1 >= 0 ? b1 >> 4 : 0)];
+    out += b1 >= 0 ? B64_STD[(b1 & 15) << 2 | (b2 >= 0 ? b2 >> 6 : 0)] : "=";
+    out += b2 >= 0 ? B64_STD[b2 & 63] : "=";
   }
   return out;
 }
@@ -825,7 +839,7 @@ async function gunzip(data, maxBytes = 4 * 1024 * 1024) {
   return out;
 }
 
-// src/engine/gson.js
+// telegram-worker/src/engine/gson.js
 var DecryptionException = class extends Error {
   constructor(message, cause) {
     super(message);
@@ -978,7 +992,181 @@ function afterLastDot(prefix) {
   return i === -1 ? prefix : prefix.slice(i + 1);
 }
 
-// src/engine/sharelink.js
+// telegram-worker/src/engine/accounts.js
+var LINK_RE = /\b(vmess|vless|trojan|ss|ssr|ssh|sftp|socks|socks5|hysteria|hysteria2|hy2|tuic|juicity|naive|snell|mieru):\/\/[^\s"'<>]+/gi;
+var USER_KEYS = /* @__PURE__ */ new Set(["user", "username", "email", "login", "account"]);
+var PASS_KEYS = /* @__PURE__ */ new Set(["pass", "password", "pwd"]);
+var HOST_KEYS = /* @__PURE__ */ new Set(["host", "address", "server", "add", "hostname", "ip", "bug", "proxy"]);
+var PORT_KEYS = /* @__PURE__ */ new Set(["port"]);
+var FIELD_PREFIXES = ["ssh_", "vless_", "vmess_", "v2ray_", "v2_", "proxy_", "server_"];
+var BRACKET_KEY = /^(.*?)\s*\[([^\]]*)\]$/;
+var HOST_PORT_LINE = /^(\[[^\]]+\]|[^:\s]+):(\d{1,5})$/;
+var MAX_ACCOUNTS = 50;
+var MAX_LINE = 1e3;
+function extractAccounts(outcome3) {
+  if (!outcome3 || outcome3.ok !== true) return [];
+  const seen = /* @__PURE__ */ new Set();
+  const accounts = [];
+  const push = (line) => {
+    const t = String(line || "").trim();
+    if (!t || t.length > MAX_LINE) return;
+    if (!seen.has(t)) {
+      seen.add(t);
+      accounts.push(t);
+    }
+  };
+  const texts = [];
+  for (const [, value] of outcome3.summary || []) texts.push(String(value));
+  if (outcome3.keyInfo) texts.push(String(outcome3.keyInfo));
+  if (outcome3.plainText) texts.push(String(outcome3.plainText));
+  if (outcome3.prettyJson) texts.push(String(outcome3.prettyJson));
+  for (const text of texts) {
+    for (const match of text.matchAll(LINK_RE)) {
+      const link = match[0];
+      push(link);
+      const scheme = link.slice(0, link.indexOf("://")).toLowerCase();
+      if (scheme === "ssh" || scheme === "sftp") {
+        const bare = bareFromSshLink(link);
+        if (bare !== null) push(bare);
+      }
+    }
+  }
+  for (const line of summarizeAccounts(outcome3.summary || [])) push(line);
+  if (outcome3.prettyJson) {
+    let root = null;
+    try {
+      root = JSON.parse(outcome3.prettyJson);
+    } catch {
+      root = null;
+    }
+    if (root !== null) walkForVmess(root, push);
+  }
+  return accounts.slice(0, MAX_ACCOUNTS);
+}
+function bareFromSshLink(link) {
+  const body = String(link).replace(/^[a-z0-9]+:\/\//i, "");
+  const at = body.lastIndexOf("@");
+  if (at <= 0) return null;
+  const creds = body.slice(0, at);
+  let hostPart = body.slice(at + 1);
+  const cut = hostPart.search(/[?#]/);
+  if (cut !== -1) hostPart = hostPart.slice(0, cut);
+  if (!creds || !hostPart) return null;
+  return `${creds}@${hostPart}`.slice(0, MAX_LINE);
+}
+function fieldOf(name) {
+  let f = String(name).trim().toLowerCase();
+  for (const prefix of FIELD_PREFIXES) {
+    if (f.startsWith(prefix)) {
+      f = f.slice(prefix.length);
+      break;
+    }
+  }
+  if (USER_KEYS.has(f)) return "user";
+  if (PASS_KEYS.has(f)) return "pass";
+  if (HOST_KEYS.has(f)) return "host";
+  if (PORT_KEYS.has(f)) return "port";
+  return null;
+}
+function summarizeAccounts(summary) {
+  const groups = /* @__PURE__ */ new Map();
+  for (const [rawKey, rawValue] of summary) {
+    const key = String(rawKey).trim();
+    const value = String(rawValue).trim();
+    if (!key || !value) continue;
+    let base = key;
+    let group = "";
+    const bracket = BRACKET_KEY.exec(key);
+    if (bracket) {
+      base = bracket[1];
+      group = bracket[2];
+    }
+    if (group === "") {
+      const dot = base.lastIndexOf(".");
+      if (dot > 0) {
+        group = base.slice(0, dot);
+        base = base.slice(dot + 1);
+      }
+    }
+    const field = fieldOf(base);
+    if (field === null) continue;
+    const gk = group.toLowerCase();
+    const g = groups.get(gk) || { user: null, pass: null, host: null, port: null };
+    if (g[field] === null) g[field] = value.slice(0, 400);
+    groups.set(gk, g);
+  }
+  const out = [];
+  for (const g of groups.values()) {
+    const user = g.user;
+    if (!user || !g.host) continue;
+    let host = g.host;
+    let port = g.port;
+    if (!port) {
+      const m = HOST_PORT_LINE.exec(host);
+      if (m) {
+        host = m[1];
+        port = m[2];
+      }
+    }
+    host = host.replace(/^\[/, "").replace(/\]$/, "");
+    if (!host) continue;
+    const cred = g.pass ? `${user}:${g.pass}` : user;
+    out.push(`${cred}@${host}${port ? `:${port}` : ""}`);
+  }
+  return out;
+}
+function walkForVmess(node, push) {
+  if (Array.isArray(node)) {
+    for (const child of node) walkForVmess(child, push);
+    return;
+  }
+  if (node && typeof node === "object") {
+    const link = vmessLinkFrom(node);
+    if (link !== null) push(link);
+    for (const child of Object.values(node)) walkForVmess(child, push);
+  }
+}
+function vmessLinkFrom(obj) {
+  const s = (...keys) => {
+    for (const key of keys) {
+      const v = obj[key];
+      if (typeof v === "number") return String(v);
+      if (typeof v === "string" && v.trim() !== "") return v.trim();
+    }
+    return null;
+  };
+  const add2 = s("add", "address", "server", "host");
+  const port = s("port");
+  const id = s("id", "uuid");
+  if (!add2 || !port || !id) return null;
+  if (!/^\d{1,5}$/.test(port)) return null;
+  const vmessish = s("v") === "2" || "ps" in obj || "aid" in obj || "scy" in obj || "net" in obj || "tls" in obj;
+  if (!vmessish) return null;
+  const doc = {
+    v: s("v") || "2",
+    ps: s("ps", "name", "remarks") || "",
+    add: add2,
+    port,
+    id,
+    aid: s("aid", "alterId") || "0",
+    scy: s("scy", "security") || "auto",
+    net: s("net", "network") || "tcp",
+    type: s("type") || "none",
+    host: s("hostHeader") || "",
+    path: s("path") || "",
+    tls: s("tls") || "",
+    sni: s("sni", "peer") || ""
+  };
+  let json2;
+  try {
+    json2 = JSON.stringify(doc);
+  } catch {
+    return null;
+  }
+  return `vmess://${base64Encode(utf8Encode(json2))}`;
+}
+
+// telegram-worker/src/engine/sharelink.js
 var LINK_REGEX = /\b(vmess|vless|trojan|ss|ssr|ssh|sftp|socks|socks5|hysteria|hysteria2|hy2|tuic|juicity|naive|snell|mieru):\/\/[^\s"'<>]+/gi;
 var BOOLISH = /^(1|true|yes)$/;
 function findLinks(text) {
@@ -1267,7 +1455,7 @@ function urlDecode(value) {
   }
 }
 
-// src/engine/aes.js
+// telegram-worker/src/engine/aes.js
 var import_aes_js = __toESM(require_aes_js(), 1);
 function ecb(key) {
   if (![16, 24, 32].includes(key.length)) {
@@ -1459,7 +1647,7 @@ function concatInto(tail, byte) {
   return out;
 }
 
-// src/engine/chacha.js
+// telegram-worker/src/engine/chacha.js
 function rotl(v, n) {
   return v << n | v >>> 32 - n | 0;
 }
@@ -1597,7 +1785,7 @@ function legacyXor(key, nonce8, byteOffset, data) {
   return out;
 }
 
-// node_modules/@noble/hashes/esm/utils.js
+// telegram-worker/node_modules/@noble/hashes/esm/utils.js
 function isBytes(a) {
   return a instanceof Uint8Array || ArrayBuffer.isView(a) && a.constructor.name === "Uint8Array";
 }
@@ -1704,7 +1892,7 @@ function createOptHasher(hashCons) {
   return hashC;
 }
 
-// node_modules/@noble/hashes/esm/_md.js
+// telegram-worker/node_modules/@noble/hashes/esm/_md.js
 function setBigUint64(view, byteOffset, value, isLE3) {
   if (typeof view.setBigUint64 === "function")
     return view.setBigUint64(byteOffset, value, isLE3);
@@ -1824,7 +2012,7 @@ var SHA256_IV = /* @__PURE__ */ Uint32Array.from([
   1541459225
 ]);
 
-// node_modules/@noble/hashes/esm/legacy.js
+// telegram-worker/node_modules/@noble/hashes/esm/legacy.js
 var SHA1_IV = /* @__PURE__ */ Uint32Array.from([
   1732584193,
   4023233417,
@@ -1898,10 +2086,10 @@ var SHA1 = class extends HashMD {
 };
 var sha1 = /* @__PURE__ */ createHasher(() => new SHA1());
 
-// node_modules/@noble/hashes/esm/sha1.js
+// telegram-worker/node_modules/@noble/hashes/esm/sha1.js
 var sha12 = sha1;
 
-// src/engine/sniffers/hcLegacy.js
+// telegram-worker/src/engine/sniffers/hcLegacy.js
 var DEFAULT_KEYS = [
   "hc_reborn___7",
   "hc_reborn_tester",
@@ -2569,7 +2757,7 @@ function sha116(text) {
   return sha12(utf8Encode(text)).slice(0, 16);
 }
 
-// node_modules/@noble/ciphers/esm/utils.js
+// telegram-worker/node_modules/@noble/ciphers/esm/utils.js
 function isBytes2(a) {
   return a instanceof Uint8Array || ArrayBuffer.isView(a) && a.constructor.name === "Uint8Array";
 }
@@ -2725,7 +2913,7 @@ function copyBytes(bytes) {
   return Uint8Array.from(bytes);
 }
 
-// node_modules/@noble/ciphers/esm/_arx.js
+// telegram-worker/node_modules/@noble/ciphers/esm/_arx.js
 var _utf8ToBytes = (str) => Uint8Array.from(str.split("").map((c) => c.charCodeAt(0)));
 var sigma16 = _utf8ToBytes("expand 16-byte k");
 var sigma32 = _utf8ToBytes("expand 32-byte k");
@@ -2833,7 +3021,7 @@ function createCipher(core, opts) {
   };
 }
 
-// node_modules/@noble/ciphers/esm/_poly1305.js
+// telegram-worker/node_modules/@noble/ciphers/esm/_poly1305.js
 var u8to16 = (a, i) => a[i++] & 255 | (a[i++] & 255) << 8;
 var Poly1305 = class {
   constructor(key) {
@@ -3088,7 +3276,7 @@ function wrapConstructorWithKey(hashCons) {
 }
 var poly1305 = wrapConstructorWithKey((key) => new Poly1305(key));
 
-// node_modules/@noble/ciphers/esm/chacha.js
+// telegram-worker/node_modules/@noble/ciphers/esm/chacha.js
 function chachaCore(s, k, n, out, cnt, rounds = 20) {
   let y00 = s[0], y01 = s[1], y02 = s[2], y03 = s[3], y04 = k[0], y05 = k[1], y06 = k[2], y07 = k[3], y08 = k[4], y09 = k[5], y10 = k[6], y11 = k[7], y12 = cnt, y13 = n[0], y14 = n[1], y15 = n[2];
   let x00 = y00, x01 = y01, x02 = y02, x03 = y03, x04 = y04, x05 = y05, x06 = y06, x07 = y07, x08 = y08, x09 = y09, x10 = y10, x11 = y11, x12 = y12, x13 = y13, x14 = y14, x15 = y15;
@@ -3316,7 +3504,7 @@ var _poly1305_aead = (xorStream) => (key, nonce, AAD) => {
 var chacha20poly1305 = /* @__PURE__ */ wrapCipher({ blockSize: 64, nonceLength: 12, tagLength: 16 }, _poly1305_aead(chacha20));
 var xchacha20poly1305 = /* @__PURE__ */ wrapCipher({ blockSize: 64, nonceLength: 24, tagLength: 16 }, _poly1305_aead(xchacha20));
 
-// node_modules/@noble/hashes/esm/_u64.js
+// telegram-worker/node_modules/@noble/hashes/esm/_u64.js
 var U32_MASK64 = /* @__PURE__ */ BigInt(2 ** 32 - 1);
 var _32n = /* @__PURE__ */ BigInt(32);
 function fromBig(n, le = false) {
@@ -3337,7 +3525,7 @@ function add(Ah, Al, Bh, Bl) {
 var add3L = (Al, Bl, Cl) => (Al >>> 0) + (Bl >>> 0) + (Cl >>> 0);
 var add3H = (low, Ah, Bh, Ch) => Ah + Bh + Ch + (low / 2 ** 32 | 0) | 0;
 
-// node_modules/@noble/hashes/esm/sha2.js
+// telegram-worker/node_modules/@noble/hashes/esm/sha2.js
 var SHA256_K = /* @__PURE__ */ Uint32Array.from([
   1116352408,
   1899447441,
@@ -3477,7 +3665,7 @@ var SHA256 = class extends HashMD {
 };
 var sha256 = /* @__PURE__ */ createHasher(() => new SHA256());
 
-// node_modules/@noble/hashes/esm/hmac.js
+// telegram-worker/node_modules/@noble/hashes/esm/hmac.js
 var HMAC = class extends Hash {
   constructor(hash, _key) {
     super();
@@ -3545,7 +3733,7 @@ var HMAC = class extends Hash {
 var hmac = (hash, key, message) => new HMAC(hash, key).update(message).digest();
 hmac.create = (hash, key) => new HMAC(hash, key);
 
-// src/engine/hcnative.js
+// telegram-worker/src/engine/hcnative.js
 var CERTIFICATE_DIGEST = hexDecode(
   "95dd433d7e4a0be02d55cc62553edcfc8f077fe780be5a7da7f861c2558dc181"
 );
@@ -3788,7 +3976,7 @@ function deriveV5PartKey(sessionKey, sectionAad) {
   return hkdfExpandOne(utf8Encode("hc-config-part-v12"), sessionKey, sectionAad);
 }
 
-// src/engine/sniffers/hcModern.js
+// telegram-worker/src/engine/sniffers/hcModern.js
 var PACKAGE = "xyz.easypro.httpcustom";
 var NONCE = 24;
 var TAG = 16;
@@ -4425,7 +4613,7 @@ function concatBytes2(...parts) {
   return out;
 }
 
-// src/engine/sniffers/hcX.js
+// telegram-worker/src/engine/sniffers/hcX.js
 var HC_APP_ID = "xyz.easypro.httpcustom";
 var OUTER_XOR_KEY2 = hexDecode("e382e4b8adc386f09f9293");
 var STATIC_KEY = hexDecode(
@@ -5072,7 +5260,7 @@ function parseHpc12(label, data) {
   return sb.join("").trim();
 }
 
-// src/engine/msgpack.js
+// telegram-worker/src/engine/msgpack.js
 var Reader = class {
   constructor(bytes) {
     this.bytes = bytes;
@@ -5261,7 +5449,7 @@ function unpackMsgpack(bytes) {
   }
 }
 
-// src/engine/sniffers/dark.js
+// telegram-worker/src/engine/sniffers/dark.js
 var KEY_256 = utf8Encode("$B&E)H@McQfThWmZq4t7w!z%C*F-JaNd");
 var KEY_192 = utf8Encode("F)J@NcRfUjXn2r4u7x!A%D*G");
 var IV = (() => {
@@ -5405,7 +5593,7 @@ function openEncryptedField(data) {
   return firstBinary !== null ? hexEncode(firstBinary) : data;
 }
 
-// src/engine/sniffers/netmod.js
+// telegram-worker/src/engine/sniffers/netmod.js
 var NETMOD_KEYS = ["<n3t5yn4^n3tm0d>", "_netsyna_netmod_", "nicetrybuddygoon"];
 async function sniff5(bytes, fileName) {
   let text = utf8Lossy(bytes).trim();
@@ -5509,7 +5697,7 @@ function safeUrlDecode(value) {
   }
 }
 
-// node_modules/@noble/hashes/esm/pbkdf2.js
+// telegram-worker/node_modules/@noble/hashes/esm/pbkdf2.js
 function pbkdf2Init(hash, _password, _salt, _opts) {
   ahash(hash);
   const opts = checkOpts({ dkLen: 32, asyncTick: 10 }, _opts);
@@ -5554,7 +5742,7 @@ function pbkdf2(hash, password, salt, opts) {
   return pbkdf2Output(PRF, PRFSalt, DK, prfW, u);
 }
 
-// src/engine/sniffers/ziv.js
+// telegram-worker/src/engine/sniffers/ziv.js
 var PASSWORDS = [
   "SecurePart1SecurePart2SecurePart3SecurePart4SecurePart5",
   "fubvx788b46v",
@@ -5644,7 +5832,7 @@ function flattenJson(element, prefix, rows) {
   if (value.trim().length > 0) rows.push([prefix, value.slice(0, 2e3)]);
 }
 
-// node_modules/@noble/hashes/esm/_blake.js
+// telegram-worker/node_modules/@noble/hashes/esm/_blake.js
 var BSIGMA = /* @__PURE__ */ Uint8Array.from([
   0,
   1,
@@ -5905,7 +6093,7 @@ var BSIGMA = /* @__PURE__ */ Uint8Array.from([
   9
 ]);
 
-// node_modules/@noble/hashes/esm/blake2.js
+// telegram-worker/node_modules/@noble/hashes/esm/blake2.js
 var B2B_IV = /* @__PURE__ */ Uint32Array.from([
   4089235720,
   1779033703,
@@ -6188,7 +6376,7 @@ var BLAKE2b = class extends BLAKE2 {
 };
 var blake2b = /* @__PURE__ */ createOptHasher((opts) => new BLAKE2b(opts));
 
-// node_modules/@noble/hashes/esm/argon2.js
+// telegram-worker/node_modules/@noble/hashes/esm/argon2.js
 var AT = { Argond2d: 0, Argon2i: 1, Argon2id: 2 };
 var ARGON2_SYNC_POINTS = 4;
 var abytesOrZero = (buf) => {
@@ -6468,7 +6656,7 @@ function argon2(type, password, salt, opts) {
 }
 var argon2id = (password, salt, opts) => argon2(AT.Argon2id, password, salt, opts);
 
-// src/engine/sniffers/ehi.js
+// telegram-worker/src/engine/sniffers/ehi.js
 var L1_KEY = new Uint8Array([
   126,
   18,
@@ -6959,7 +7147,7 @@ function splitJvm3(s, sep) {
   return parts;
 }
 
-// src/engine/sniffers/hat.js
+// telegram-worker/src/engine/sniffers/hat.js
 var HAT_IMPORT_KEY = "8515D40BD04D8C97";
 var HAT_AES_KEY = base64DecodeStrict("zbNkuNCGSLivpEuep3BcNA==");
 var V5_XOR_PASSWORD = "**rVg7EkL~c2`D[aNn";
@@ -7048,7 +7236,7 @@ function decodeProfileV5(element) {
   }
 }
 
-// src/engine/sniffers/tls.js
+// telegram-worker/src/engine/sniffers/tls.js
 var BLOB_PREFIX = 12;
 var IV_SIZE = 36;
 var IV_PART = IV_SIZE / 2;
@@ -7249,7 +7437,7 @@ function concat(a, b) {
   return out;
 }
 
-// src/engine/sniffers/v2box.js
+// telegram-worker/src/engine/sniffers/v2box.js
 var MAGIC = "v2box_export";
 var STATIC_KEY2 = "V2BoxEncryptionKey2026_Secret!#%";
 function base64Loose2(value) {
@@ -7434,7 +7622,7 @@ function concat2(a, b) {
   return out;
 }
 
-// src/engine/sniffers/slipnet.js
+// telegram-worker/src/engine/sniffers/slipnet.js
 var KEY = hexDecode(
   "214F052025B2F949605A5429EC3D5FA80C2022C168AD946E68852D447214DBD3"
 );
@@ -7629,7 +7817,7 @@ async function sniff11(bytes, fileName) {
   );
 }
 
-// src/engine/sniffers/bpf.js
+// telegram-worker/src/engine/sniffers/bpf.js
 var MAX_INFLATED = 4 * 1024 * 1024;
 var MAX_FIELD_LEN = 1 * 1024 * 1024;
 var MAX_UVARINT_BYTES = 10;
@@ -7731,7 +7919,7 @@ async function sniff12(bytes, fileName) {
   };
 }
 
-// src/engine/index.js
+// telegram-worker/src/engine/index.js
 var KEY_VALUE_LINE = /^([\w .\-]{2,40})\s*[:=]\s*(\S.*)$/gm;
 function allSniffers() {
   return [
@@ -7838,7 +8026,7 @@ function sanitizeOutcome(outcome3) {
   const s = sanitizeText;
   const clean3 = (v) => v === null || v === void 0 ? null : s(String(v));
   const summary = Array.isArray(outcome3.summary) ? outcome3.summary.map(([k, v]) => [s(String(k)), s(String(v))]) : outcome3.summary;
-  return {
+  const cleanOutcome = {
     ...outcome3,
     fileName: clean3(outcome3.fileName),
     formatName: clean3(outcome3.formatName),
@@ -7848,6 +8036,12 @@ function sanitizeOutcome(outcome3) {
     rawPreview: clean3(outcome3.rawPreview),
     summary
   };
+  try {
+    cleanOutcome.accounts = extractAccounts(cleanOutcome);
+  } catch {
+    cleanOutcome.accounts = [];
+  }
+  return cleanOutcome;
 }
 async function sniffPlain(bytes, fileName) {
   const text = utf8OrNull(bytes);
@@ -7923,7 +8117,8 @@ function plainJsonOutcome(json2, label, fileName, sizeBytes) {
     summary: interestingRows(json2),
     prettyJson: pretty,
     message: null,
-    rawPreview: null
+    rawPreview: null,
+    plainText: json2.slice(0, 2e5)
   };
 }
 function linkOutcome(links, fullText, fileName, sizeBytes) {
@@ -7961,7 +8156,8 @@ function linkOutcome(links, fullText, fileName, sizeBytes) {
     summary,
     prettyJson: pretty,
     message: null,
-    rawPreview: null
+    rawPreview: null,
+    plainText: fullText.slice(0, 2e5)
   };
 }
 function plainRowsOutcome(rows, fullText, label, fileName, sizeBytes) {
@@ -7986,11 +8182,12 @@ function plainRowsOutcome(rows, fullText, label, fileName, sizeBytes) {
     summary: rows,
     prettyJson: pretty,
     message: null,
-    rawPreview: null
+    rawPreview: null,
+    plainText: fullText.slice(0, 2e5)
   };
 }
 
-// src/format.js
+// telegram-worker/src/format.js
 function sizeLabel(bytes) {
   if (bytes >= 1024 * 1024) {
     return String.format ? String.format("%.1f MB", bytes / (1024 * 1024)) : (bytes / (1024 * 1024)).toFixed(1) + " MB";
@@ -8062,6 +8259,26 @@ function buildErrorMessages(result) {
   }
   return parts.join("\n");
 }
+function docStem(name) {
+  const base = String(name || "hasil").replace(/\.[^.]+$/, "").replace(/[^\w.-]+/g, "_");
+  return base.slice(0, 40) || "hasil";
+}
+function buildAccountsMessage(result) {
+  const accounts = Array.isArray(result.accounts) ? result.accounts.filter((a) => typeof a === "string" && a.trim() !== "") : [];
+  if (accounts.length === 0) return null;
+  const body = accounts.join("\n");
+  if (body.length <= 3400) {
+    const html = `\u{1F517} <b>AKUN SIAP SALIN (${accounts.length})</b>
+<b>Salin semua sekaligus:</b>
+<pre>${escapeHtml(body)}</pre>`;
+    return { html, docText: null, docName: null };
+  }
+  return {
+    html: null,
+    docText: body,
+    docName: `akun-${docStem(result.fileName)}.txt`
+  };
+}
 function helpText() {
   return [
     "\u256D\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501",
@@ -8078,6 +8295,7 @@ function helpText() {
     "\u2503 \u2022 User &amp; Password",
     "\u2503 \u2022 UUID",
     "\u2503 \u2022 Bug",
+    "\u2503 \u2022 Akun menyatu siap salin (vmess, ssh, dll)",
     "\u2523\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501",
     "\u2503 \u{1F4CC} <b>FORMAT FILE DIDUKUNG</b>",
     "\u2503 .hc \u2022 .ehi \u2022 .dark \u2022 .ziv",
@@ -8122,7 +8340,7 @@ function hintText() {
   ].join("\n");
 }
 
-// src/bot.js
+// telegram-worker/src/bot.js
 var KB = 1024;
 var MAX_FILE = 19 * 1024 * KB;
 var MAX_MSG = 4e3;
@@ -8144,7 +8362,7 @@ var KNOWN_EXT = /* @__PURE__ */ new Set([
   ".yaml",
   ".yml"
 ]);
-var LINK_RE = /\b(vmess|vless|trojan|ssr|ss|hysteria2|hysteria|tuic|ssh):\/\//i;
+var LINK_RE2 = /\b(vmess|vless|trojan|ssr|ss|hysteria2|hysteria|tuic|ssh):\/\//i;
 var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 var floodMap = /* @__PURE__ */ new Map();
 function flooded(chatId) {
@@ -8256,16 +8474,38 @@ async function downloadFile(env, filePath, attempt = 0) {
     throw e;
   }
 }
-async function sendJsonDocument(env, chatId, fileName, jsonText, replyTo) {
+async function sendTextDocument(env, chatId, fileName, text, replyTo, caption, mime) {
   const form = new FormData();
   form.append("chat_id", String(chatId));
-  form.append("caption", sanitizeText(`\u{1F5C2}\uFE0F JSON lengkap \u2014 ${fileName}`).slice(0, 200));
+  form.append("caption", sanitizeText(caption).slice(0, 200));
   if (replyTo) form.append("reply_to_message_id", String(replyTo));
-  form.append("document", new Blob([sanitizeText(jsonText)], { type: "application/json" }), sanitizeText(fileName).replace(/[\r\n]/g, "_"));
+  form.append("document", new Blob([sanitizeText(text)], { type: mime }), sanitizeText(fileName).replace(/[\r\n]/g, "_"));
   const res = await fetch(`https://api.telegram.org/bot${tgToken(env)}/sendDocument`, { method: "POST", body: form });
   const json2 = await res.json().catch(() => ({}));
   if (!json2.ok) throw new Error(`sendDocument gagal: ${json2.description || res.status}`);
   return json2.result;
+}
+async function sendJsonDocument(env, chatId, fileName, jsonText, replyTo) {
+  return sendTextDocument(
+    env,
+    chatId,
+    fileName,
+    jsonText,
+    replyTo,
+    `\u{1F5C2}\uFE0F JSON lengkap \u2014 ${fileName}`,
+    "application/json"
+  );
+}
+async function sendAccountsDocument(env, chatId, fileName, text, replyTo) {
+  return sendTextDocument(
+    env,
+    chatId,
+    fileName,
+    text,
+    replyTo,
+    `\u{1F517} Akun lengkap \u2014 ${fileName}`,
+    "text/plain"
+  );
 }
 async function notifyAdmin(env, text) {
   const adminId = env.ADMIN_ID;
@@ -8314,7 +8554,7 @@ async function handleUpdate(env, update) {
     if (msg.text && msg.text.startsWith("/")) return await handleCommand(env, msg);
     if (msg.document) return await handleDocument(env, msg);
     const text = msg.text || msg.caption || "";
-    if (text && LINK_RE.test(text)) return await handleText(env, msg, text);
+    if (text && LINK_RE2.test(text)) return await handleText(env, msg, text);
     if (text) return await handlePlain(env, msg, text);
   } catch (e) {
     const detail = `[${msg.chat && (msg.chat.title || msg.chat.first_name) || msg.chat?.id}] ${e.message}`;
@@ -8436,6 +8676,12 @@ async function replyResult(env, msg, result, isErrorCard = false) {
   if (result.ok) {
     const { cardHtml, jsonHtml, jsonDoc } = buildResultMessages(result);
     await sendMessage(env, chatId, cardHtml, { reply_to_message_id: replyTo });
+    const accounts = buildAccountsMessage(result);
+    if (accounts && accounts.html) {
+      await sendMessage(env, chatId, accounts.html);
+    } else if (accounts && accounts.docText) {
+      await sendAccountsDocument(env, chatId, accounts.docName, accounts.docText, replyTo);
+    }
     if (jsonHtml) {
       await sendMessage(env, chatId, jsonHtml);
     } else if (jsonDoc) {
@@ -8447,7 +8693,7 @@ async function replyResult(env, msg, result, isErrorCard = false) {
   }
 }
 
-// src/worker.js
+// telegram-worker/src/worker.js
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
@@ -8520,7 +8766,7 @@ var worker_default = {
   }
 };
 
-// src/worker-standalone.js
+// telegram-worker/src/worker-standalone.js
 var DEFAULTS = {
   ADMIN_ID: "7545471466",
   WORKER_URL: "https://sniff.jsiwjsushehsuwhabwhsus.workers.dev"

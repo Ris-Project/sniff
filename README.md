@@ -1,6 +1,29 @@
 # Sniff Config
 
-APK Android untuk membuka paksa file config tunnel terkunci, langsung dari HP, tanpa membuka aplikasi tunnel-nya. v2.3.0: **hasil Dark Tunnel bongkar lengkap 3 lapis**, **error per format tidak salah tunjuk**, **file rusak mojibake diperbaiki otomatis**.
+APK Android untuk membuka paksa file config tunnel terkunci, langsung dari HP, tanpa membuka aplikasi tunnel-nya. v2.5.0: **semua akun hasil sniff (vmess, ssh, dll) menyatu jadi satu blok siap salin — di APK dan di bot Telegram**, hasil Dark Tunnel bongkar lengkap 3 lapis, error per format tidak salah tunjuk, file rusak mojibake diperbaiki otomatis.
+
+## Akun menyatu siap salin (v2.5.0)
+
+Setiap hasil sniff kini dibekali daftar **AKUN** yang sudah digabung dari semua sumber
+di dalam config — satu baris = satu akun, tanpa dekorasi, gampang disalin sekaligus:
+
+- **Link tunnel mentah** dari mana pun: `vmess://`, `vless://`, `trojan://`, `ss://`,
+  `ssr://`, `ssh://`, `hysteria2://`, `tuic://`, dst.
+- **Link `ssh://` dipecah dua**: link asli + bentuk polos `user:pass@host:port`
+  (langsung bisa ditempel ke field akun aplikasi tunnel).
+- **Pasangan field akun** digabung otomatis: `Username [a1]` + `Password [a1]` +
+  `Host [a1]` + `Port [a1]` (HTTP Custom), `ssh.user`/`ssh_user` (EHI, Dark Tunnel),
+  jadi `user:pass@host:port`.
+- **vmess JSON dibangun ulang** jadi link `vmess://base64` yang bisa langsung diimport
+  (config .dark/.bpf/.v2box yang menyimpan v2ray sebagai JSON).
+
+Di **APK**: panel `AKUN SIAP SALIN` di kartu hasil — ketuk satu baris untuk menyalin
+satu akun, tombol **SALIN SEMUA AKUN** untuk menyalin semuanya sekaligus, tombol
+**BAGIKAN AKUN** untuk share teks akun polos. Hasil share/bagikan juga menyertakan
+blok AKUN. Di **bot Telegram**: setelah kartu hasil, bot mengirim pesan terpisah
+`🔗 AKUN SIAP SALIN (N)` berisi semua akun dalam satu blok `<pre>` — sekali
+long-press "Copy" langsung tersalin semua; kalau terlalu panjang, dikirim sebagai
+file `.txt`.
 
 **Format yang didukung:**
 
@@ -90,7 +113,9 @@ Hasil yang terbuka paksa ditandai badge `⚠ TERKUNCI → TERBUKA` di kartu hasi
 ## Build otomatis
 
 Push ke `main` memicu GitHub Actions: unit test sniffer dijalankan dulu, lalu APK release
-ditandatangani dan diterbitkan di halaman **Releases** (`v2.3.0-build.N`).
+ditandatangani dan diterbitkan di halaman **Releases** (`v2.5.0-build.N`). Perubahan di
+`telegram-worker/` otomatis di-deploy ke Cloudflare Workers + setWebhook ulang
+(`deploy-worker.yml`).
 
 ## Kredit algoritma
 

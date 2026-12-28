@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.risproject.sniff.sniff.SniffEngine
@@ -226,7 +227,8 @@ private fun GradientButton(
             color = contentColor,
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -538,6 +540,13 @@ private object ShareFormatter {
                 sb.append("│ ${key.padEnd(16).take(16)}: $oneLine\n")
             }
         }
+        if (result.accounts.isNotEmpty()) {
+            sb.append("├$divider\n")
+            sb.append("│ AKUN (${result.accounts.size}) — SIAP SALIN:\n")
+            result.accounts.forEach { account ->
+                sb.append("│ $account\n")
+            }
+        }
         val json = result.prettyJson
         if (!json.isNullOrEmpty() && json.length <= 3200) {
             sb.append("├$divider\n")
@@ -590,6 +599,7 @@ private fun ResultCard(result: SniffOutcome) {
     }
 
     val shareText = remember(result) { ShareFormatter.buildShareText(result) }
+    val accountsText = remember(result) { result.accounts.joinToString("\n") }
     val forcedOpen = result.formatName.contains("dibuka paksa") ||
         result.keyInfo?.contains("dibuka paksa") == true
 
@@ -621,6 +631,71 @@ private fun ResultCard(result: SniffOutcome) {
                 text = "🔑 $key",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.secondary
+            )
+        }
+
+        if (result.accounts.isNotEmpty()) {
+            Spacer(Modifier.height(14.dp))
+            SectionHeader("AKUN SIAP SALIN", "${result.accounts.size} AKUN")
+            Spacer(Modifier.height(8.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = CodeBg,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, SuccessGreen.copy(alpha = 0.30f), RoundedCornerShape(12.dp))
+            ) {
+                SelectionContainer {
+                    Column(Modifier.padding(10.dp)) {
+                        result.accounts.forEachIndexed { index, account ->
+                            val scheme = if (account.contains("://")) {
+                                account.substringBefore("://").uppercase()
+                            } else {
+                                "AKUN"
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { copyText(account, "Akun ${index + 1} disalin") },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                PillChip(scheme, AccentCyan, AccentCyan.copy(alpha = 0.10f))
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = account,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                    color = Color.White,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (index != result.accounts.size - 1) {
+                                Spacer(Modifier.height(6.dp))
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GradientButton(
+                    label = "SALIN SEMUA AKUN",
+                    brush = GradientAccent,
+                    contentColor = Color(0xFF01121A),
+                    modifier = Modifier.weight(1.4f)
+                ) { copyText(accountsText, "${result.accounts.size} akun disalin — siap ditempel") }
+                OutlinedButton(
+                    onClick = { shareTo(accountsText, null, "") },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("BAGIKAN AKUN", fontSize = 13.sp, maxLines = 1)
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Ketuk satu baris untuk menyalin akun itu saja.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 

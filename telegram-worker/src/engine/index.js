@@ -22,6 +22,7 @@ import {
   gsonPretty,
   interestingRows,
 } from "./gson.js";
+import { extractAccounts } from "./accounts.js";
 import {
   fileLabel as shareLinkFileLabel,
   findLinks,
@@ -181,6 +182,8 @@ export function repairMojibake(bytes) {
 /**
  * Guarantee: every string leaving the engine is valid UTF-8 (Telegram menolak
  * teks berisi lone surrogate dari field biner). Emoji valid tetap utuh.
+ * Setiap hasil sukses juga dibekali `accounts`: semua akun tunnel (vmess, ssh,
+ * dll) menyatu jadi daftar baris siap salin.
  */
 function sanitizeOutcome(outcome) {
   if (!outcome) return outcome;
@@ -189,7 +192,7 @@ function sanitizeOutcome(outcome) {
   const summary = Array.isArray(outcome.summary)
     ? outcome.summary.map(([k, v]) => [s(String(k)), s(String(v))])
     : outcome.summary;
-  return {
+  const cleanOutcome = {
     ...outcome,
     fileName: clean(outcome.fileName),
     formatName: clean(outcome.formatName),
@@ -199,6 +202,13 @@ function sanitizeOutcome(outcome) {
     rawPreview: clean(outcome.rawPreview),
     summary,
   };
+  try {
+    cleanOutcome.accounts = extractAccounts(cleanOutcome);
+  } catch {
+    // Ekstraksi akun tidak boleh pernah menggagalkan sniff.
+    cleanOutcome.accounts = [];
+  }
+  return cleanOutcome;
 }
 
 /**
@@ -308,6 +318,7 @@ function plainJsonOutcome(json, label, fileName, sizeBytes) {
     prettyJson: pretty,
     message: null,
     rawPreview: null,
+    plainText: json.slice(0, 200000),
   };
 }
 
@@ -348,6 +359,7 @@ function linkOutcome(links, fullText, fileName, sizeBytes) {
     prettyJson: pretty,
     message: null,
     rawPreview: null,
+    plainText: fullText.slice(0, 200000),
   };
 }
 
@@ -374,6 +386,7 @@ function plainRowsOutcome(rows, fullText, label, fileName, sizeBytes) {
     prettyJson: pretty,
     message: null,
     rawPreview: null,
+    plainText: fullText.slice(0, 200000),
   };
 }
 

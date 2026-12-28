@@ -77,6 +77,34 @@ export function buildErrorMessages(result) {
   return parts.join('\n');
 }
 
+function docStem(name) {
+  const base = String(name || 'hasil').replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '_');
+  return base.slice(0, 40) || 'hasil';
+}
+
+/**
+ * Pesan akun menyatu — SEMUA akun hasil sniff (vmess://, ssh user:pass@host:port,
+ * dll) dalam satu blok tanpa dekorasi, jadi sekali long-press "Copy" di Telegram
+ * langsung tersalin semua. Terlalu panjang untuk pesan → dikirim sebagai file .txt.
+ */
+export function buildAccountsMessage(result) {
+  const accounts = Array.isArray(result.accounts)
+    ? result.accounts.filter((a) => typeof a === 'string' && a.trim() !== '')
+    : [];
+  if (accounts.length === 0) return null;
+  const body = accounts.join('\n');
+  if (body.length <= 3400) {
+    const html = `\ud83d\udd17 <b>AKUN SIAP SALIN (${accounts.length})</b>\n` +
+      `<b>Salin semua sekaligus:</b>\n<pre>${escapeHtml(body)}</pre>`;
+    return { html, docText: null, docName: null };
+  }
+  return {
+    html: null,
+    docText: body,
+    docName: `akun-${docStem(result.fileName)}.txt`,
+  };
+}
+
 
 export function helpText() {
   return [
@@ -94,6 +122,7 @@ export function helpText() {
     '┃ • User &amp; Password',
     '┃ • UUID',
     '┃ • Bug',
+    '┃ • Akun menyatu siap salin (vmess, ssh, dll)',
     '┣━━━━━━━━━━━━━━━━━━━━━━━━━━━━',
     '┃ 📌 <b>FORMAT FILE DIDUKUNG</b>',
     '┃ .hc • .ehi • .dark • .ziv',
