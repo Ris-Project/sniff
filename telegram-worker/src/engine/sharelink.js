@@ -5,11 +5,19 @@
  */
 import { decodeBase64Flexible, utf8OrNull, utf8Encode } from "./bytes.js";
 import { after, afterLast, before, beforeLast } from "./bytes.js";
+import { interestingRows } from "./gson.js";
+import { appForLink } from "./formats.js";
 
 const LINK_REGEX =
-  /\b(vmess|vless|trojan|ss|ssr|ssh|sftp|socks|socks5|hysteria|hysteria2|hy2|tuic|juicity|naive|snell|mieru):\/\/[^\s"'<>]+/gi;
+  /\b(vmess|vless|trojan|ss|ssr|ssh|sftp|socks|socks5|hysteria|hysteria2|hy2|tuic|juicity|naive|snell|mieru|v2box|nad|xveontunnel|xveon|xvn|npvt-ssh|1ftunnel|zivpn|tls|darktunnel|dark|dtunnel|dt|nxvpn|nv|klmpk):\/\/[^\s"'<>]+|\b(nm-[a-z0-9_-]+):\/\/[^\s"'<>]+|\b(nadia_sec_v2|nadia_sec_pw2|xvn1|svpn4|surya[a-z0-9_-]*):[^\s"'<>]+/gi;
 
 const BOOLISH = /^(1|true|yes)$/;
+
+/** Skema dari sebuah link: "://" atau titik dua (NADIA_SEC_V2:, svpn4:). */
+function schemeOf(link) {
+  if (link.includes("://")) return before(link, "://");
+  return before(link, ":");
+}
 
 /** All raw share links found in text, in order, deduplicated. */
 export function findLinks(text) {
@@ -24,7 +32,7 @@ export function findLinks(text) {
 export function fileLabel(links) {
   const schemes = [];
   for (const link of links) {
-    const scheme = before(link, "://").toLowerCase();
+    const scheme = schemeOf(link).toLowerCase();
     if (!schemes.includes(scheme)) schemes.push(scheme);
   }
   const schemePart = schemes.length === 0
@@ -39,7 +47,7 @@ export function fileLabel(links) {
 /** Parsed fields of one link, ordered; never empty. */
 export function parseLink(rawLink) {
   const link = rawLink.trim();
-  const scheme = before(link, "://").toLowerCase();
+  const scheme = schemeOf(link).toLowerCase();
   let rows = [];
   try {
     switch (scheme) {
@@ -69,8 +77,34 @@ export function parseLink(rawLink) {
       case "sftp":
         rows = parseSsh(link);
         break;
+      case "v2box":
+      case "nad":
+      case "nadia_sec_v2":
+      case "nadia_sec_pw2":
+      case "xveontunnel":
+      case "xveon":
+      case "xvn":
+      case "xvn1":
+      case "npvt-ssh":
+      case "1ftunnel":
+      case "zivpn":
+      case "tls":
+      case "darktunnel":
+      case "dark":
+      case "dtunnel":
+      case "dt":
+      case "svpn4":
+      case "nxvpn":
+      case "nv":
+      case "klmpk":
+        rows = parseCustomScheme(link);
+        break;
       default:
-        rows = parseGenericUri(link);
+        if (/^nm-[a-z0-9_-]+$/.test(scheme) || /^surya[a-z0-9_-]*$/.test(scheme)) {
+          rows = parseCustomScheme(link);
+        } else {
+          rows = parseGenericUri(link);
+        }
         break;
     }
   } catch {
@@ -318,8 +352,8 @@ function parseSsh(link) {
 }
 
 function parseGenericUri(link) {
-  const scheme = before(link, "://").toLowerCase();
-  const body = after(link, "://");
+  const scheme = schemeOf(link).toLowerCase();
+  const body = link.includes("://") ? after(link, "://") : after(link, ":");
   const fragment = after(body, "#", "").trim();
   const authority = before(before(body, "?"), "#");
   const userInfo = authority.includes("@") ? before(authority, "@") : "";
@@ -341,6 +375,147 @@ function parseGenericUri(link) {
 }
 
 // ---------------------------------------------------------------------------
+// Skema kustom aplikasi tunnel: v2box://, nad://, NADIA_SEC_V2:, xveon://,
+// xvn1:, npvt-ssh://, 1ftunnel://, zivpn://, tls://, dark://, dtunnel://, dt://,
+// nm-*, svpn4:, surya://, nxvpn://, nv://, klmpk://. Isinya biasanya JSON,
+// base64 dari JSON/teks, atau parameter — dibuka berlapis-lapis sampai dapat.
+// ---------------------------------------------------------------------------
+
+function parseCustomScheme(link) {
+  const scheme = schemeOf(link).toLowerCase();
+  const body = link.includes("://") ? after(link, "://") : after(link, ":");
+  const rows = [];
+  const put = (label, value) => {
+    if (value !== null && value !== undefined && String(value).trim() !== "") {
+      rows.push([label, String(value).slice(0, 600)]);
+    }
+  };
+
+  const app = appForLink(scheme);
+  put("app", app ?? scheme);
+  put("protocol", scheme);
+
+  const main = before(body, "#").trim();
+  const rawCandidates = [main];
+  const urlDecoded = urlDecode(main);
+  if (urlDecoded !== main) rawCandidates.push(urlDecoded.trim());
+  // Bentuk "param=BASE64" (mis. dark://initconfig=...) — coba juga bagian
+  // setelah "=" pertama.
+  if (main.includes("=") && !main.includes("&") && !main.includes("?")) {
+    rawCandidates.push(urlDecode(after(main, "=", "")).trim());
+  }
+  // Query-string ?config=... → setiap nilai param jadi kandidat juga.
+  if (main.includes("?")) {
+    for (const pair of after(main, "?", "").split("&")) {
+      const value = urlDecode(after(pair, "=", ""));
+      if (value !== "") rawCandidates.push(value.trim());
+    }
+  }
+  // Perluas satu tingkat: kandidat yang berbentuk base64 → teks aslinya.
+  const candidates = [];
+  for (const candidate of rawCandidates) {
+    if (candidate === "") continue;
+    candidates.push(candidate);
+    if (candidate.length > 8 && /^[A-Za-z0-9+/_\-=]+$/.test(candidate)) {
+      try {
+        const inner = utf8OrNull(decodeBase64Flexible(candidate));
+        if (inner !== null && inner.trim() !== "" && !candidates.includes(inner.trim())) {
+          candidates.push(inner.trim());
+        }
+      } catch {
+        // not base64
+      }
+    }
+  }
+
+  for (const candidate of candidates) {
+    if (candidate === "") continue;
+    // 1. JSON langsung
+    if (candidate.startsWith("{") || candidate.startsWith("[")) {
+      try {
+        JSON.parse(candidate);
+        const fields = interestingRows(candidate, 60);
+        if (fields.length > 0) {
+          for (const [key, value] of fields) {
+            if (key.toLowerCase() !== "app" && key.toLowerCase() !== "protocol") put(key, value);
+          }
+          return rows;
+        }
+      } catch {
+        // bukan JSON — lanjut
+      }
+    }
+    // 2. Baris key: value / key = value
+    const kv = [...candidate.matchAll(/^([\w .\-]{2,40})\s*[:=]\s*(\S.*)$/gm)];
+    if (kv.length >= 2) {
+      const seen = new Set();
+      for (const match of kv.slice(0, 60)) {
+        const key = match[1].trim().toLowerCase().split(" ").join("_");
+        if (key === "app" || key === "protocol" || seen.has(key)) continue;
+        seen.add(key);
+        put(key, match[2].trim().slice(0, 600));
+      }
+      return rows;
+    }
+    // 3. Kandidat berbentuk link tunnel (hasil param config=...)
+    if (/^[a-z][a-z0-9_-]{1,30}:\/\//i.test(candidate)) {
+      put("config", candidate.slice(0, 600));
+      return rows;
+    }
+    // 4. Teks payload mentah ([crlf], snippet HTTP, dsb.)
+    const lower = candidate.toLowerCase();
+    if (lower.includes("[crlf]") || lower.includes("[lf]") || lower.includes("http")) {
+      put("payload", candidate.slice(0, 600));
+      return rows;
+    }
+  }
+
+  // 4. Query-string k=v&k=v
+  if (main.includes("=") && main.includes("&")) {
+    const seen = new Set();
+    for (const pair of main.split("&")) {
+      const key = before(pair, "=", "").trim().toLowerCase();
+      const value = urlDecode(after(pair, "=", ""));
+      if (key === "" || value === "" || key === "app" || key === "protocol" || seen.has(key)) continue;
+      seen.add(key);
+      put(key, value.slice(0, 600));
+    }
+    if (rows.length > 2) return rows;
+  }
+
+  // 5. host:port@user:pass — bentuk NPVT-SSH (host:port di depan @)
+  if (scheme === "npvt-ssh" && main.includes("@")) {
+    const hostPort = before(main, "@");
+    const userInfo = after(main, "@");
+    put("address", stripBrackets(beforeLast(hostPort, ":")));
+    const port = afterLast(hostPort, ":", "");
+    if (port !== "") put("port", port);
+    put("user", before(userInfo, ":").slice(0, 200));
+    const pass = after(userInfo, ":", "");
+    if (pass !== "") put("password", pass.slice(0, 400));
+    return rows;
+  }
+  // 5b. user:pass@host:port
+  const sshLike = main.includes("@") && /:\d+/.test(main);
+  if (sshLike) {
+    const userInfo = before(main, "@");
+    const hostPort = afterLast(main, "@");
+    put("user", before(userInfo, ":").slice(0, 200));
+    const pass = after(userInfo, ":", "");
+    if (pass !== "") put("password", pass.slice(0, 400));
+    put("address", stripBrackets(beforeLast(hostPort, ":")));
+    const port = afterLast(hostPort, ":", "");
+    if (port !== "") put("port", port);
+    return rows;
+  }
+
+  if (main !== "") {
+    // Tampilkan kandidat paling terbuka (hasil dekode) kalau ada.
+    const shown = candidates.length > 0 ? candidates[candidates.length - 1] : main;
+    put("raw", shown.slice(0, 400));
+  }
+  return rows.length > 0 ? rows : [["raw", link.slice(0, 300)]];
+}
 
 function stripBrackets(host) {
   let out = host.trim();

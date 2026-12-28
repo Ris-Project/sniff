@@ -1,6 +1,26 @@
 # Sniff Config
 
-APK Android untuk membuka paksa file config tunnel terkunci, langsung dari HP, tanpa membuka aplikasi tunnel-nya. v2.7.0: **hasil sniff lengkap 100% — semua field config tampil di kartu (tidak ada yang difilter/dibuang), semua format yang didukung diuji end-to-end dengan fixture resmi di repo**, plus format akun gaya aplikasi tunnel (SSH `host:port@user:pass` + Bug SNI/Payload/Proxy/NS slowdns), link vless/vmess/trojan utuh, tombol SALIN AKUN di bot & APK, logo baru, file rusak mojibake diperbaiki otomatis.
+APK Android untuk membuka paksa file config tunnel terkunci, langsung dari HP, tanpa membuka aplikasi tunnel-nya. v2.8.0: **cakupan format mengikuti referensi @fzdecrypter_bot — 28 format file + 13 kelompok link/URI, perintah /format, /batal (sesi password), /bc (broadcast admin)**, hasil sniff lengkap 100% (semua field tampil, tidak ada yang difilter), format akun gaya aplikasi tunnel, link vless/vmess/trojan utuh, tombol SALIN AKUN di bot & APK.
+
+## Cakupan format ala bot referensi (v2.8.0)
+
+Daftar format file & link/URI yang didukung kini mengikuti daftar referensi
+grup @fzstoresniffconfig (28 format file: .hc, .ktr, .nad, .xveon/.xvn, .v2box,
+.npvs, .npvt, .1ftnl, .tls, .hat, .ssc, .sip, .dark/.dt, .ehi, .tnl, .v2, .nm,
+.ziv, .sa/.st, .rr, .nx, .nv, .pkconfig, .cld, .kozel, .lwk, .ct, .idl — plus
+skema URI v2box://, nad://, NADIA_SEC_V2:/NADIA_SEC_PW2:, xveon://, xvn1:,
+tls://, 1ftunnel://, zivpn://, dark://, npvt-ssh://, nm-*, svpn4:/surya://,
+nxvpn://, nv://, klmpk://). Ketik `/format` di bot untuk daftar lengkap.
+
+- File teks/base64 dari format yang enkripsinya belum dipecahkan tetap
+  **terbuka lewat jalur teks** (semua field tampil) dengan nama aplikasi
+  sesuai daftar — mis. `config.ktr` → "KPN Tunnel Revolution (.ktr)".
+- Ekstensi ganda `.ktr.txt` dikenali sebagai `.ktr`.
+- File yang diproteksi password user (mis. export V2Box) memicu **sesi input
+  password** di chat pribadi; `/batal` membatalkan.
+- Sesi password & daftar grup broadcast disimpan di KV Cloudflare (binding
+  `STORE`, dibuat otomatis oleh deploy workflow); tanpa KV bot tetap berjalan
+  dengan memori isolate.
 
 ## Hasil lengkap, tidak ada yang kelewat (v2.7.0)
 

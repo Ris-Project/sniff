@@ -13,3 +13,11 @@ WORKER_URL = "https://sniff.jsiwjsushehsuwhabwhsus.workers.dev"
 # Secret yang harus diset (otomatis oleh deploy workflow dari GitHub Secrets):
 #   npx wrangler secret put BOT_TOKEN
 #   npx wrangler secret put WEBHOOK_SECRET
+
+# KV untuk sesi password & daftar grup broadcast (/bc). ID diisi otomatis oleh
+# deploy workflow (langkah "Ensure KV namespace") — placeholder di bawah hanya
+# agar wrangler dev / dry-run tidak error.
+[[kv_namespaces]]
+binding = "STORE"
+id = "REPLACE_KV_ID_STORE"
+

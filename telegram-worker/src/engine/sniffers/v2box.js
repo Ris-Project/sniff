@@ -5,6 +5,7 @@
  */
 import { aesGcmDecrypt } from "../aes.js";
 import { latin1Encode, utf8Lossy } from "../bytes.js";
+import { sha256Bytes } from "../hcnative.js";
 import { DecryptionException, gsonPretty, interestingRows } from "../gson.js";
 
 const MAGIC = "v2box_export";
@@ -61,7 +62,7 @@ function jsonToString(value) {
   return JSON.stringify(value);
 }
 
-export async function sniff(bytes, fileName) {
+export async function sniff(bytes, fileName, opts = {}) {
   const text = utf8Lossy(bytes).trim();
 
   if (text.toLowerCase().startsWith("v2box://")) {
@@ -145,11 +146,26 @@ export async function sniff(bytes, fileName) {
     (typeof protFlag === "string" || typeof protFlag === "number" || typeof protFlag === "boolean") &&
     ["true", "1"].includes(jsonToString(protFlag));
 
+  // Password dari sesi input bot (sudah dicoba saat file gagal tanpa password).
+  const userPassword =
+    opts && typeof opts.password === "string" && opts.password.length > 0
+      ? opts.password
+      : null;
+
   let key;
+  let usedUserPassword = false;
   if (passwordProtected) {
-    // Without the user's password the export cannot be opened; the static
-    // key is tried first in case the flag is wrong.
-    key = tryStaticThenFail(nonce, ciphertext, tag);
+    // Tanpa password export tidak bisa dibuka; kunci statis dicoba dulu
+    // untuk kasus flag yang keliru, lalu password dari user (jika ada).
+    const userKey = userPassword !== null
+      ? tryPassword(userPassword, nonce, ciphertext, tag)
+      : null;
+    if (userKey !== null) {
+      key = userKey;
+      usedUserPassword = true;
+    } else {
+      key = tryStaticThenFail(nonce, ciphertext, tag);
+    }
   } else {
     key = latin1Encode(STATIC_KEY);
   }
@@ -198,14 +214,31 @@ export async function sniff(bytes, fileName) {
     formatName: "V2Box (.v2box)",
     fileName,
     sizeBytes: bytes.length,
-    keyInfo: passwordProtected
-      ? "AES-256-GCM (password) — dibuka dengan kunci statis"
-      : "AES-256-GCM (kunci statis app)",
+    keyInfo: usedUserPassword
+      ? "AES-256-GCM (password dari user) ✅"
+      : passwordProtected
+        ? "AES-256-GCM (password) — dibuka dengan kunci statis"
+        : "AES-256-GCM (kunci statis app)",
     summary: interestingRows(json),
     prettyJson: json,
     message: null,
     rawPreview: null,
   };
+}
+
+/** Kunci 32-byte dari password user: latin1 zero-pad/truncate + SHA-256. */
+function tryPassword(password, nonce, ciphertext, tag) {
+  const padded = new Uint8Array(32);
+  padded.set(latin1Encode(password).subarray(0, 32));
+  for (const key of [padded, sha256Bytes(latin1Encode(password))]) {
+    try {
+      aesGcmDecrypt(key, nonce, concat(ciphertext, tag));
+      return key;
+    } catch {
+      // kandidat kunci berikutnya
+    }
+  }
+  return null;
 }
 
 function tryStaticThenFail(nonce, ciphertext, tag) {

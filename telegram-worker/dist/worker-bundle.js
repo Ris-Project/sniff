@@ -1253,9 +1253,134 @@ function vmessLinkFrom(obj) {
   return `vmess://${base64Encode(utf8Encode(json2))}`;
 }
 
+// telegram-worker/src/engine/formats.js
+var FILE_FORMATS = /* @__PURE__ */ new Map([
+  ["hc", "HTTP Custom"],
+  ["ktr", "KPN Tunnel Revolution"],
+  ["nad", "NadiaVPN"],
+  ["xveon", "XVEON"],
+  ["xvn", "XVEON"],
+  ["v2box", "V2Box"],
+  ["npvs", "NPVS"],
+  ["npvt", "NPVT"],
+  ["1ftnl", "1FTunnel"],
+  ["tls", "TLS Tunnel"],
+  ["hat", "HA Tunnel"],
+  ["ssc", "SSC Custom"],
+  ["sip", "SocksIP"],
+  ["dark", "Dark Tunnel"],
+  ["dt", "Dark Tunnel"],
+  ["ehi", "HTTP Injector"],
+  ["tnl", "Open Tunnel"],
+  ["v2", "eV2ray"],
+  ["nm", "NetMod"],
+  ["ziv", "Zivpn"],
+  ["sa", "Surya Tunnel"],
+  ["st", "Surya Tunnel"],
+  ["rr", "RustRay"],
+  ["nx", "NxVPN"],
+  ["nv", "NusaVpn"],
+  ["pkconfig", "Pesawat Kertas"],
+  ["cld", "Cloud Custom"],
+  ["kozel", "KOZEL VPN"],
+  ["lwk", "LUWAKLIEUK"],
+  ["ct", "Drack VPN / Draksystem"],
+  ["idl", "IDL VPN"]
+]);
+var SCHEME_FORMATS = [
+  // [regex scheme (case-insensitive, tanpa "://"), nama app]
+  [/^v2box$/, "V2Box"],
+  [/^(nad|nadia_sec_v2|nadia_sec_pw2)$/, "NadiaVPN"],
+  [/^(xveontunnel|xveon|xvn|xvn1)$/, "XVEON"],
+  [/^tls$/, "TLS Tunnel"],
+  [/^1ftunnel$/, "1FTunnel"],
+  [/^zivpn$/, "Zivpn"],
+  [/^(dark|dtunnel|dt)$/, "Dark Tunnel"],
+  [/^npvt-ssh$/, "NPVT"],
+  [/^nm-[a-z0-9_-]+$/, "NetMod"],
+  [/^(svpn4|surya[a-z0-9_-]*)$/, "Surya Tunnel"],
+  [/^nxvpn$/, "NxVPN"],
+  [/^nv$/, "NusaVpn"],
+  [/^klmpk$/, "KLMPK VPN"]
+];
+function appForExt(ext) {
+  const key = String(ext || "").toLowerCase().replace(/^\./, "");
+  return FILE_FORMATS.get(key) || null;
+}
+function fileLabelForExt(ext) {
+  const app = appForExt(ext);
+  if (app === null) return null;
+  return `${app} (.${String(ext).toLowerCase().replace(/^\./, "")})`;
+}
+function appForLink(scheme) {
+  const s = String(scheme || "").toLowerCase().replace(/:\/?\/?$/, "");
+  for (const [re, app] of SCHEME_FORMATS) {
+    if (re.test(s)) return app;
+  }
+  return null;
+}
+function formatListText() {
+  return [
+    "<b>\u{1F4C1} Format File yang Didukung</b>",
+    "1. .hc dan .hc.txt (HTTP Custom berbagai versi termasuk build 942, 934, 899, dan versi sebelumnya)",
+    "2. .ktr dan .ktr.txt (KPN Tunnel Revolution)",
+    "3. .nad dan .nad.txt (NadiaVPN file, termasuk yang memakai password)",
+    "4. .xveon, .xveon.txt, .xvn, dan .xvn.txt (XVEON, termasuk yang memakai password)",
+    "5. .v2box dan .v2box.txt (V2Box file, termasuk yang memakai password)",
+    "6. .npvs dan .npvs.txt (NPVS versi 1 dan versi 5, termasuk yang memakai password)",
+    "7. .npvt dan .npvt.txt (NPVT dan format teks NPVT-SSH)",
+    "8. .1ftnl dan .1ftnl.txt (1FTunnel semua versi termasuk build 149, termasuk yang memakai password)",
+    "9. .tls dan .tls.txt (TLS Tunnel)",
+    "10. .hat dan .hat.txt (HA Tunnel)",
+    "11. .ssc dan .ssc.txt (SSC Custom)",
+    "12. .sip dan .sip.txt (SocksIP)",
+    "13. .dark dan .dt (Dark Tunnel)",
+    "14. .ehi (HTTP Injector)",
+    "15. .tnl (Open Tunnel)",
+    "16. .v2 (eV2ray)",
+    "17. .nm (NetMod)",
+    "18. .ziv (Zivpn)",
+    "19. .sa, .sa.txt, .st, dan .st.txt (Surya Tunnel)",
+    "20. .rr dan .rr.txt (RustRay)",
+    "21. .nx dan .nx.txt (NxVPN)",
+    "22. .nv dan .nv.txt (NusaVpn)",
+    "23. .pkconfig dan .pkconfig.txt (Pesawat Kertas)",
+    "24. .cld dan .cld.txt (Cloud Custom)",
+    "25. .kozel dan .kozel.txt (KOZEL VPN)",
+    "26. .lwk (LUWAKLIEUK, termasuk yang memakai password)",
+    "27. .ct (Drack VPN / Draksystem)",
+    "28. .idl (IDL VPN)",
+    "",
+    "<b>\u{1F517} Format Link atau Teks URI yang Didukung</b>",
+    "1. v2box:// (termasuk yang memakai password)",
+    "2. nad://, NADIA_SEC_V2:, dan NADIA_SEC_PW2: (NadiaVPN, termasuk yang memakai password)",
+    "3. xveontunnel://, xveon://, xvn://, dan xvn1: (XVEON, termasuk yang memakai password)",
+    "4. tls:// (TLS Tunnel)",
+    "5. 1ftunnel:// (1FTunnel semua versi termasuk build 149)",
+    "6. zivpn:// (Zivpn)",
+    "7. dark://, dtunnel://, dt://, atau link URI berawalan dark (Dark Tunnel)",
+    "8. npvt-ssh:// (NPVT-SSH)",
+    "9. nm-vmess://, nm-vless://, nm-dns://, nm-trojan://, nm-ssh://, nm-ssr://, nm-xray-json://, dan format nm- lainnya (NetMod)",
+    "10. svpn4: dan surya...:// (Surya Tunnel)",
+    "11. nxvpn:// (NxVPN)",
+    "12. nv:// (NusaVpn)",
+    "13. klmpk:// (KLMPK VPN)",
+    "",
+    "<b>\u2699\uFE0F Perintah Tambahan di Bot</b>",
+    "1. /start untuk memulai bot",
+    "2. /format untuk melihat daftar format yang didukung",
+    "3. /batal untuk membatalkan sesi input password config",
+    "4. /bc untuk broadcast pengumuman ke grup yang tersimpan (khusus admin)"
+  ].join("\n");
+}
+
 // telegram-worker/src/engine/sharelink.js
-var LINK_REGEX = /\b(vmess|vless|trojan|ss|ssr|ssh|sftp|socks|socks5|hysteria|hysteria2|hy2|tuic|juicity|naive|snell|mieru):\/\/[^\s"'<>]+/gi;
+var LINK_REGEX = /\b(vmess|vless|trojan|ss|ssr|ssh|sftp|socks|socks5|hysteria|hysteria2|hy2|tuic|juicity|naive|snell|mieru|v2box|nad|xveontunnel|xveon|xvn|npvt-ssh|1ftunnel|zivpn|tls|darktunnel|dark|dtunnel|dt|nxvpn|nv|klmpk):\/\/[^\s"'<>]+|\b(nm-[a-z0-9_-]+):\/\/[^\s"'<>]+|\b(nadia_sec_v2|nadia_sec_pw2|xvn1|svpn4|surya[a-z0-9_-]*):[^\s"'<>]+/gi;
 var BOOLISH = /^(1|true|yes)$/;
+function schemeOf(link) {
+  if (link.includes("://")) return before(link, "://");
+  return before(link, ":");
+}
 function findLinks(text) {
   const out = [];
   for (const match of text.matchAll(LINK_REGEX)) {
@@ -1266,7 +1391,7 @@ function findLinks(text) {
 function fileLabel(links) {
   const schemes = [];
   for (const link of links) {
-    const scheme = before(link, "://").toLowerCase();
+    const scheme = schemeOf(link).toLowerCase();
     if (!schemes.includes(scheme)) schemes.push(scheme);
   }
   const schemePart = schemes.length === 0 ? "tunnel" : schemes.length === 1 ? schemes[0] : schemes.join("/").slice(0, 24);
@@ -1275,7 +1400,7 @@ function fileLabel(links) {
 }
 function parseLink(rawLink) {
   const link = rawLink.trim();
-  const scheme = before(link, "://").toLowerCase();
+  const scheme = schemeOf(link).toLowerCase();
   let rows = [];
   try {
     switch (scheme) {
@@ -1305,8 +1430,34 @@ function parseLink(rawLink) {
       case "sftp":
         rows = parseSsh(link);
         break;
+      case "v2box":
+      case "nad":
+      case "nadia_sec_v2":
+      case "nadia_sec_pw2":
+      case "xveontunnel":
+      case "xveon":
+      case "xvn":
+      case "xvn1":
+      case "npvt-ssh":
+      case "1ftunnel":
+      case "zivpn":
+      case "tls":
+      case "darktunnel":
+      case "dark":
+      case "dtunnel":
+      case "dt":
+      case "svpn4":
+      case "nxvpn":
+      case "nv":
+      case "klmpk":
+        rows = parseCustomScheme(link);
+        break;
       default:
-        rows = parseGenericUri(link);
+        if (/^nm-[a-z0-9_-]+$/.test(scheme) || /^surya[a-z0-9_-]*$/.test(scheme)) {
+          rows = parseCustomScheme(link);
+        } else {
+          rows = parseGenericUri(link);
+        }
         break;
     }
   } catch {
@@ -1507,8 +1658,8 @@ function parseSsh(link) {
   return Object.entries(rows);
 }
 function parseGenericUri(link) {
-  const scheme = before(link, "://").toLowerCase();
-  const body = after(link, "://");
+  const scheme = schemeOf(link).toLowerCase();
+  const body = link.includes("://") ? after(link, "://") : after(link, ":");
   const fragment = after(body, "#", "").trim();
   const authority = before(before(body, "?"), "#");
   const userInfo = authority.includes("@") ? before(authority, "@") : "";
@@ -1527,6 +1678,121 @@ function parseGenericUri(link) {
   if (port !== "") rows["port"] = port;
   rows["protocol"] = scheme;
   return Object.entries(rows);
+}
+function parseCustomScheme(link) {
+  const scheme = schemeOf(link).toLowerCase();
+  const body = link.includes("://") ? after(link, "://") : after(link, ":");
+  const rows = [];
+  const put = (label, value) => {
+    if (value !== null && value !== void 0 && String(value).trim() !== "") {
+      rows.push([label, String(value).slice(0, 600)]);
+    }
+  };
+  const app = appForLink(scheme);
+  put("app", app ?? scheme);
+  put("protocol", scheme);
+  const main = before(body, "#").trim();
+  const rawCandidates = [main];
+  const urlDecoded = urlDecode(main);
+  if (urlDecoded !== main) rawCandidates.push(urlDecoded.trim());
+  if (main.includes("=") && !main.includes("&") && !main.includes("?")) {
+    rawCandidates.push(urlDecode(after(main, "=", "")).trim());
+  }
+  if (main.includes("?")) {
+    for (const pair of after(main, "?", "").split("&")) {
+      const value = urlDecode(after(pair, "=", ""));
+      if (value !== "") rawCandidates.push(value.trim());
+    }
+  }
+  const candidates = [];
+  for (const candidate of rawCandidates) {
+    if (candidate === "") continue;
+    candidates.push(candidate);
+    if (candidate.length > 8 && /^[A-Za-z0-9+/_\-=]+$/.test(candidate)) {
+      try {
+        const inner = utf8OrNull(decodeBase64Flexible(candidate));
+        if (inner !== null && inner.trim() !== "" && !candidates.includes(inner.trim())) {
+          candidates.push(inner.trim());
+        }
+      } catch {
+      }
+    }
+  }
+  for (const candidate of candidates) {
+    if (candidate === "") continue;
+    if (candidate.startsWith("{") || candidate.startsWith("[")) {
+      try {
+        JSON.parse(candidate);
+        const fields = interestingRows(candidate, 60);
+        if (fields.length > 0) {
+          for (const [key, value] of fields) {
+            if (key.toLowerCase() !== "app" && key.toLowerCase() !== "protocol") put(key, value);
+          }
+          return rows;
+        }
+      } catch {
+      }
+    }
+    const kv2 = [...candidate.matchAll(/^([\w .\-]{2,40})\s*[:=]\s*(\S.*)$/gm)];
+    if (kv2.length >= 2) {
+      const seen = /* @__PURE__ */ new Set();
+      for (const match of kv2.slice(0, 60)) {
+        const key = match[1].trim().toLowerCase().split(" ").join("_");
+        if (key === "app" || key === "protocol" || seen.has(key)) continue;
+        seen.add(key);
+        put(key, match[2].trim().slice(0, 600));
+      }
+      return rows;
+    }
+    if (/^[a-z][a-z0-9_-]{1,30}:\/\//i.test(candidate)) {
+      put("config", candidate.slice(0, 600));
+      return rows;
+    }
+    const lower = candidate.toLowerCase();
+    if (lower.includes("[crlf]") || lower.includes("[lf]") || lower.includes("http")) {
+      put("payload", candidate.slice(0, 600));
+      return rows;
+    }
+  }
+  if (main.includes("=") && main.includes("&")) {
+    const seen = /* @__PURE__ */ new Set();
+    for (const pair of main.split("&")) {
+      const key = before(pair, "=", "").trim().toLowerCase();
+      const value = urlDecode(after(pair, "=", ""));
+      if (key === "" || value === "" || key === "app" || key === "protocol" || seen.has(key)) continue;
+      seen.add(key);
+      put(key, value.slice(0, 600));
+    }
+    if (rows.length > 2) return rows;
+  }
+  if (scheme === "npvt-ssh" && main.includes("@")) {
+    const hostPort = before(main, "@");
+    const userInfo = after(main, "@");
+    put("address", stripBrackets(beforeLast(hostPort, ":")));
+    const port = afterLast(hostPort, ":", "");
+    if (port !== "") put("port", port);
+    put("user", before(userInfo, ":").slice(0, 200));
+    const pass = after(userInfo, ":", "");
+    if (pass !== "") put("password", pass.slice(0, 400));
+    return rows;
+  }
+  const sshLike = main.includes("@") && /:\d+/.test(main);
+  if (sshLike) {
+    const userInfo = before(main, "@");
+    const hostPort = afterLast(main, "@");
+    put("user", before(userInfo, ":").slice(0, 200));
+    const pass = after(userInfo, ":", "");
+    if (pass !== "") put("password", pass.slice(0, 400));
+    put("address", stripBrackets(beforeLast(hostPort, ":")));
+    const port = afterLast(hostPort, ":", "");
+    if (port !== "") put("port", port);
+    return rows;
+  }
+  if (main !== "") {
+    const shown = candidates.length > 0 ? candidates[candidates.length - 1] : main;
+    put("raw", shown.slice(0, 400));
+  }
+  return rows.length > 0 ? rows : [["raw", link.slice(0, 300)]];
 }
 function stripBrackets(host) {
   let out = host.trim();
@@ -7583,7 +7849,7 @@ function jsonToString(value) {
   if (typeof value === "number") return String(value);
   return JSON.stringify(value);
 }
-async function sniff10(bytes, fileName) {
+async function sniff10(bytes, fileName, opts = {}) {
   const text = utf8Lossy(bytes).trim();
   if (text.toLowerCase().startsWith("v2box://")) {
     const body = text.slice("v2box://".length);
@@ -7653,9 +7919,17 @@ async function sniff10(bytes, fileName) {
   if (ciphertext.length === 0) throw new DecryptionException("Ciphertext V2Box kosong");
   const protFlag = root["isPasswordProtected"];
   const passwordProtected = (typeof protFlag === "string" || typeof protFlag === "number" || typeof protFlag === "boolean") && ["true", "1"].includes(jsonToString(protFlag));
+  const userPassword = opts && typeof opts.password === "string" && opts.password.length > 0 ? opts.password : null;
   let key;
+  let usedUserPassword = false;
   if (passwordProtected) {
-    key = tryStaticThenFail(nonce, ciphertext, tag);
+    const userKey = userPassword !== null ? tryPassword(userPassword, nonce, ciphertext, tag) : null;
+    if (userKey !== null) {
+      key = userKey;
+      usedUserPassword = true;
+    } else {
+      key = tryStaticThenFail(nonce, ciphertext, tag);
+    }
   } else {
     key = latin1Encode(STATIC_KEY2);
   }
@@ -7695,12 +7969,24 @@ async function sniff10(bytes, fileName) {
     formatName: "V2Box (.v2box)",
     fileName,
     sizeBytes: bytes.length,
-    keyInfo: passwordProtected ? "AES-256-GCM (password) \u2014 dibuka dengan kunci statis" : "AES-256-GCM (kunci statis app)",
+    keyInfo: usedUserPassword ? "AES-256-GCM (password dari user) \u2705" : passwordProtected ? "AES-256-GCM (password) \u2014 dibuka dengan kunci statis" : "AES-256-GCM (kunci statis app)",
     summary: interestingRows(json2),
     prettyJson: json2,
     message: null,
     rawPreview: null
   };
+}
+function tryPassword(password, nonce, ciphertext, tag) {
+  const padded = new Uint8Array(32);
+  padded.set(latin1Encode(password).subarray(0, 32));
+  for (const key of [padded, sha256Bytes(latin1Encode(password))]) {
+    try {
+      aesGcmDecrypt(key, nonce, concat2(ciphertext, tag));
+      return key;
+    } catch {
+    }
+  }
+  return null;
 }
 function tryStaticThenFail(nonce, ciphertext, tag) {
   try {
@@ -8029,7 +8315,7 @@ function allSniffers() {
     ["ziv", (b, f) => sniff6(b, f)],
     ["hat", (b, f) => sniff8(b, f)],
     ["tls", (b, f) => sniff9(b, f)],
-    ["v2box", (b, f) => sniff10(b, f)],
+    ["v2box", (b, f, o) => sniff10(b, f, o)],
     ["slip", (b, f) => sniff11(b, f)],
     ["bpf", (b, f) => sniff12(b, f)]
   ];
@@ -8060,14 +8346,21 @@ function orderFor(ext) {
       return ["nm", "hc", "hc-legacy", "hcx", "dark", "ziv", "ehi", "hat", "tls", "v2box", "slip", "bpf"];
   }
 }
-async function sniff13(bytes, fileName) {
-  const dotIndex = fileName.lastIndexOf(".");
-  const ext = dotIndex === -1 ? "" : fileName.slice(dotIndex + 1).toLowerCase();
+async function sniff13(bytes, fileName, opts = {}) {
+  let dotIndex = fileName.lastIndexOf(".");
+  let ext = dotIndex === -1 ? "" : fileName.slice(dotIndex + 1).toLowerCase();
+  if (ext === "txt" && dotIndex > 0) {
+    const dot2 = fileName.slice(0, dotIndex).lastIndexOf(".");
+    const inner = dot2 >= 0 ? fileName.slice(dot2 + 1, dotIndex).toLowerCase() : "";
+    if (appForExt(inner) !== null) ext = inner;
+  }
   const order = orderFor(ext);
+  const extLabel = fileLabelForExt(ext);
   const attempts = [bytes];
   const repaired = repairMojibake2(bytes);
   if (repaired !== null && !contentEquals(repaired, bytes)) attempts.push(repaired);
   let primaryError = null;
+  let passwordError = null;
   const tried = [];
   for (const [attemptIndex, candidate] of attempts.entries()) {
     const triedThisPass = /* @__PURE__ */ new Set();
@@ -8078,15 +8371,30 @@ async function sniff13(bytes, fileName) {
       const handler = allSniffers().find(([name]) => name === which)?.[1];
       if (handler === void 0) continue;
       try {
-        return sanitizeOutcome(await handler(candidate, fileName));
+        return sanitizeOutcome(await handler(candidate, fileName, opts));
       } catch (e) {
-        if (attemptIndex === 0 && primaryError === null) {
-          primaryError = e && e.message ? e.message : String(e);
+        const msg = e && e.message ? e.message : String(e);
+        if (attemptIndex === 0 && primaryError === null) primaryError = msg;
+        if (passwordError === null && /Export V2Box ini diproteksi password/i.test(msg)) {
+          passwordError = msg;
         }
       }
     }
-    const plain = await sniffPlain(candidate, fileName);
-    if (plain !== null) return sanitizeOutcome(plain);
+    const plain = await sniffPlain(candidate, fileName, extLabel);
+    if (plain !== null) {
+      if (passwordError === null) return sanitizeOutcome(plain);
+      return sanitizeOutcome({
+        ok: false,
+        formatName: "Tidak dikenali",
+        fileName,
+        sizeBytes: bytes.length,
+        keyInfo: null,
+        summary: [],
+        prettyJson: null,
+        message: passwordError,
+        rawPreview: null
+      });
+    }
   }
   const repairNote = attempts.length > 1 ? "\n\nFile juga sudah dicoba lagi setelah perbaikan encoding (mojibake) \u2014 hasilnya sama." : "";
   return sanitizeOutcome({
@@ -8097,7 +8405,7 @@ async function sniff13(bytes, fileName) {
     keyInfo: null,
     summary: [],
     prettyJson: null,
-    message: (primaryError ?? "Format file tidak didukung.") + "\n\nSemua mesin dekripsi sudah dicoba satu per satu: " + tried.join(", ") + repairNote + "\n\nFormat yang didukung: .hc (modern HCX4/n11/n15/n19 + legacy 810 + content + CJK-AES), .ehi, .dark, .ziv, .nm, .hat, .tls, .v2box, .slip, .bpf. File mungkin dibuat app versi lebih baru, diproteksi password/HWID, atau format lain lagi.",
+    message: (primaryError ?? "Format file tidak didukung.") + "\n\nSemua mesin dekripsi sudah dicoba satu per satu: " + tried.join(", ") + repairNote + "\n\nFormat yang didukung: .hc (modern HCX4/n11/n15/n19 + legacy + CJK-AES), .ehi, .dark/.dt, .ziv, .nm, .hat, .tls, .v2box, .slip, .bpf, .ktr, .nad, .xveon/.xvn, .npvs, .npvt, .1ftnl, .ssc, .sip, .tnl, .v2, .sa, .st, .rr, .nx, .nv, .pkconfig, .cld, .kozel, .lwk, .ct, .idl \u2014 plus semua link/URI (vmess, vless, trojan, ss, ssh, zivpn://, dark://, nad://, nm-*, dll). File mungkin dibuat app versi lebih baru, diproteksi password/HWID, atau format enkripsi lain lagi.",
     rawPreview: rawPreview(bytes)
   });
 }
@@ -8140,10 +8448,10 @@ function sanitizeOutcome(outcome3) {
   }
   return cleanOutcome;
 }
-async function sniffPlain(bytes, fileName) {
+async function sniffPlain(bytes, fileName, extLabel = null) {
   const text = utf8OrNull(bytes);
   if (text !== null && !isBlankText(text) && isMostlyAsciiPrintable(text)) {
-    const outcome3 = classifyPlainText(text.trim(), false, fileName, bytes.length);
+    const outcome3 = classifyPlainText(text.trim(), false, fileName, bytes.length, extLabel);
     if (outcome3 !== null) return outcome3;
   }
   const b64Candidate = text !== null ? text.trim() : null;
@@ -8154,7 +8462,7 @@ async function sniffPlain(bytes, fileName) {
       if (inner === null) return null;
       const innerTrim = inner.trim();
       if (innerTrim.length > 0 && !isBlankText(innerTrim) && isMostlyAsciiPrintable(innerTrim)) {
-        const outcome3 = classifyPlainText(innerTrim, true, fileName, bytes.length);
+        const outcome3 = classifyPlainText(innerTrim, true, fileName, bytes.length, extLabel);
         if (outcome3 !== null) return outcome3;
       }
     } catch {
@@ -8173,32 +8481,39 @@ function parsesAsJson(text) {
     return false;
   }
 }
-function classifyPlainText(trimmed, base64Wrapped, fileName, sizeBytes) {
+function classifyPlainText(trimmed, base64Wrapped, fileName, sizeBytes, extLabel = null) {
   if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
     if (parsesAsJson(trimmed)) {
-      const prefix = base64Wrapped ? "Base64 \u2192 JSON (tanpa enkripsi)" : "JSON biasa (tidak terenkripsi)";
-      return plainJsonOutcome(trimmed, prefix, fileName, sizeBytes);
+      const detail = base64Wrapped ? "Base64 \u2192 JSON (isi terbaca tanpa enkripsi)" : "JSON (isi terbaca tanpa enkripsi)";
+      return plainJsonOutcome(trimmed, detail, fileName, sizeBytes, extLabel);
     }
   }
   const links = findLinks(trimmed);
-  if (links.length > 0) return linkOutcome(links, trimmed, fileName, sizeBytes);
+  if (links.length > 0) return linkOutcome(links, trimmed, fileName, sizeBytes, extLabel);
   const kvLines = [...trimmed.matchAll(KEY_VALUE_LINE)];
   if (kvLines.length >= 2) {
     const rows = kvLines.slice(0, 60).map((match) => {
       const key = match[1].trim().toLowerCase().split(" ").join("_");
       return [key, match[2].trim().slice(0, 4e3)];
     });
-    const label = base64Wrapped ? "Base64 \u2192 teks config (tanpa enkripsi)" : "Teks config (tidak terenkripsi)";
-    return plainRowsOutcome(rows, trimmed, label, fileName, sizeBytes);
+    const label = base64Wrapped ? "Base64 \u2192 teks config (isi terbaca tanpa enkripsi)" : "Teks config (isi terbaca tanpa enkripsi)";
+    return plainRowsOutcome(rows, trimmed, label, fileName, sizeBytes, extLabel);
   }
   if (trimmed.toLowerCase().includes("[crlf]") || trimmed.toLowerCase().includes("[lf]")) {
-    const rows = [["payload", trimmed.slice(0, 600)]];
-    const label = base64Wrapped ? "Base64 \u2192 payload (tanpa enkripsi)" : "Payload mentah (tanpa enkripsi)";
-    return plainRowsOutcome(rows, trimmed, label, fileName, sizeBytes);
+    const rows = [];
+    for (const match of kvLines.slice(0, 20)) {
+      const key = match[1].trim().toLowerCase().split(" ").join("_");
+      rows.push([key, match[2].trim().slice(0, 4e3)]);
+    }
+    if (!rows.some(([k]) => k === "payload")) {
+      rows.push(["payload", trimmed.slice(0, 600)]);
+    }
+    const label = base64Wrapped ? "Base64 \u2192 payload (isi terbaca tanpa enkripsi)" : "Payload mentah (isi terbaca tanpa enkripsi)";
+    return plainRowsOutcome(rows, trimmed, label, fileName, sizeBytes, extLabel);
   }
   return null;
 }
-function plainJsonOutcome(json2, label, fileName, sizeBytes) {
+function plainJsonOutcome(json2, label, fileName, sizeBytes, extLabel = null) {
   let pretty;
   try {
     pretty = gsonPretty(JSON.parse(json2));
@@ -8207,10 +8522,10 @@ function plainJsonOutcome(json2, label, fileName, sizeBytes) {
   }
   return {
     ok: true,
-    formatName: label,
+    formatName: extLabel ?? label,
     fileName,
     sizeBytes,
-    keyInfo: "Tanpa enkripsi",
+    keyInfo: label,
     summary: interestingRows(json2),
     prettyJson: pretty,
     message: null,
@@ -8218,7 +8533,7 @@ function plainJsonOutcome(json2, label, fileName, sizeBytes) {
     plainText: json2.slice(0, 2e5)
   };
 }
-function linkOutcome(links, fullText, fileName, sizeBytes) {
+function linkOutcome(links, fullText, fileName, sizeBytes, extLabel = null) {
   const parsed = links.slice(0, 10).map((link) => {
     const fields = parseLink(link);
     const doc2 = { link: link.slice(0, 400) };
@@ -8260,10 +8575,10 @@ function linkOutcome(links, fullText, fileName, sizeBytes) {
   }
   return {
     ok: true,
-    formatName: fileLabel(links),
+    formatName: extLabel ?? fileLabel(links),
     fileName,
     sizeBytes,
-    keyInfo: "Tanpa enkripsi",
+    keyInfo: "Isi link terbaca tanpa enkripsi",
     summary,
     prettyJson: pretty,
     message: null,
@@ -8271,7 +8586,7 @@ function linkOutcome(links, fullText, fileName, sizeBytes) {
     plainText: fullText.slice(0, 2e5)
   };
 }
-function plainRowsOutcome(rows, fullText, label, fileName, sizeBytes) {
+function plainRowsOutcome(rows, fullText, label, fileName, sizeBytes, extLabel = null) {
   const doc = { format: label };
   for (const [key, value] of rows) {
     const uniqueKey = key in doc ? `${key} (2)` : key;
@@ -8286,10 +8601,10 @@ function plainRowsOutcome(rows, fullText, label, fileName, sizeBytes) {
   }
   return {
     ok: true,
-    formatName: label,
+    formatName: extLabel ?? label,
     fileName,
     sizeBytes,
-    keyInfo: "Tanpa enkripsi",
+    keyInfo: label,
     summary: rows,
     prettyJson: pretty,
     message: null,
@@ -8423,16 +8738,25 @@ function helpText() {
     "\u2503 \u2022 Bug",
     "\u2503 \u2022 Akun menyatu siap salin (vmess, ssh, dll)",
     "\u2523\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501",
-    "\u2503 \u{1F4CC} <b>FORMAT FILE DIDUKUNG</b>",
-    "\u2503 .hc \u2022 .ehi \u2022 .dark \u2022 .ziv",
-    "\u2503 .nm \u2022 .hat \u2022 .tls \u2022 .v2box",
-    "\u2503 .slip \u2022 .bpf",
+    "\u2503 \u{1F4CC} <b>FORMAT FILE DIDUKUNG (28)</b>",
+    "\u2503 .hc .ehi .dark/.dt .ziv .nm .hat .tls",
+    "\u2503 .v2box .ktr .nad .xveon/.xvn .npvs .npvt",
+    "\u2503 .1ftnl .ssc .sip .tnl .v2 .sa/.st .rr",
+    "\u2503 .nx .nv .pkconfig .cld .kozel .lwk",
+    "\u2503 .ct .idl \u2014 ketik /format untuk daftar lengkap",
     "\u2523\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501",
-    "\u2503 \u{1F517} <b>LINK YANG DIDUKUNG</b>",
-    "\u2503 VMESS \u2022 VLESS \u2022 TROJAN",
-    "\u2503 SS \u2022 SSR \u2022 SSH",
-    "\u2503 HYSTERIA2 \u2022 TUIC",
+    "\u2503 \u{1F517} <b>LINK / URI YANG DIDUKUNG</b>",
+    "\u2503 VMESS \u2022 VLESS \u2022 TROJAN \u2022 SS \u2022 SSR \u2022 SSH",
+    "\u2503 HYSTERIA2 \u2022 TUIC \u2022 zivpn:// \u2022 dark://",
+    "\u2503 nad:// \u2022 NADIA_SEC_V2: \u2022 xveon:// \u2022 xvn1:",
+    "\u2503 tls:// \u2022 1ftunnel:// \u2022 npvt-ssh:// \u2022 nm-*",
+    "\u2503 svpn4: \u2022 surya:// \u2022 nxvpn:// \u2022 nv:// \u2022 klmpk://",
     "\u2503 JSON \u2022 BASE64 \u2022 TEXT",
+    "\u2523\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501",
+    "\u2503 \u{1F9E9} <b>PERINTAH</b>",
+    "\u2503 /start \u2014 panduan \u2022 /format \u2014 daftar format",
+    "\u2503 /batal \u2014 batalkan sesi password",
+    "\u2503 /bc \u2014 broadcast grup (khusus admin)",
     "\u2523\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501",
     "\u2503 \u{1F465} <b>SUPPORT GRUP TELEGRAM</b>",
     "\u2503 Bot bisa digunakan langsung di grup",
@@ -8458,8 +8782,11 @@ function hintText() {
     "\u24D8 <b>Pesan ini belum berisi config yang bisa dibaca.</b>",
     "",
     "Kirim salah satu:",
-    "\u2022 File config: .hc .ehi .dark .ziv .nm .hat .tls .v2box .slip .bpf",
-    "\u2022 Link: vmess / vless / trojan / ss / ssr / ssh / hysteria2 / tuic",
+    "\u2022 File config: .hc .ehi .dark .ziv .nm .hat .tls .v2box .ktr .nad .xveon",
+    "  .npvs .npvt .1ftnl .ssc .sip .tnl .v2 .sa .st .rr .nx .nv .pkconfig",
+    "  .cld .kozel .lwk .ct .idl (daftar lengkap: /format)",
+    "\u2022 Link: vmess / vless / trojan / ss / ssr / ssh / zivpn:// / dark://",
+    "  nad:// / xveon:// / tls:// / nm-vmess:// dll",
     "\u2022 JSON / base64 / teks config",
     "",
     "Ketik /start untuk panduan lengkap."
@@ -8470,25 +8797,7 @@ function hintText() {
 var KB = 1024;
 var MAX_FILE = 19 * 1024 * KB;
 var MAX_MSG = 4e3;
-var KNOWN_EXT = /* @__PURE__ */ new Set([
-  ".hc",
-  ".ehi",
-  ".dark",
-  ".ziv",
-  ".nm",
-  ".hat",
-  ".tls",
-  ".v2box",
-  ".slip",
-  ".bpf",
-  ".txt",
-  ".json",
-  ".conf",
-  ".ini",
-  ".yaml",
-  ".yml"
-]);
-var LINK_RE2 = /\b(vmess|vless|trojan|ssr|ss|hysteria2|hysteria|tuic|ssh):\/\//i;
+var PLAIN_EXT = /* @__PURE__ */ new Set([".txt", ".json", ".conf", ".ini", ".yaml", ".yml", ".log"]);
 var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 var floodMap = /* @__PURE__ */ new Map();
 function flooded(chatId) {
@@ -8677,15 +8986,84 @@ async function ensureWebhook(env, { claimIfEmpty = false, force = false, selfHea
   }
   return status;
 }
+var memSessions = /* @__PURE__ */ new Map();
+var memGroups = /* @__PURE__ */ new Map();
+function kv(env) {
+  return env.STORE || null;
+}
+async function getSession(env, chatId) {
+  const s = kv(env);
+  if (s) {
+    try {
+      const raw = await s.get(`session:${chatId}`);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }
+  return memSessions.get(chatId) || null;
+}
+async function setSession(env, chatId, value) {
+  const s = kv(env);
+  if (s) {
+    try {
+      if (value === null) await s.delete(`session:${chatId}`);
+      else await s.put(`session:${chatId}`, JSON.stringify(value));
+      return;
+    } catch {
+    }
+  }
+  if (value === null) memSessions.delete(chatId);
+  else memSessions.set(chatId, value);
+}
+async function registerGroup(env, chatId, title) {
+  const s = kv(env);
+  if (s) {
+    try {
+      await s.put(`group:${chatId}`, String(title || "grup").slice(0, 120));
+      return;
+    } catch {
+    }
+  }
+  memGroups.set(chatId, String(title || "grup").slice(0, 120));
+}
+async function listGroups(env) {
+  const s = kv(env);
+  if (s) {
+    try {
+      const out = [];
+      let cursor;
+      do {
+        const page = await s.list({ prefix: "group:", cursor });
+        for (const key of page.keys) out.push(key.name.slice("group:".length));
+        cursor = page.list_complete ? void 0 : page.cursor;
+      } while (cursor);
+      return out;
+    } catch {
+      return [...memGroups.keys()];
+    }
+  }
+  return [...memGroups.keys()];
+}
 async function handleUpdate(env, update) {
   const msg = update && update.message;
   if (!msg) return;
   if (msg.from && msg.from.is_bot) return;
+  if (msg.chat && (msg.chat.type === "group" || msg.chat.type === "supergroup")) {
+    registerGroup(env, msg.chat.id, msg.chat.title).catch(() => {
+    });
+  }
   try {
     if (msg.text && msg.text.startsWith("/")) return await handleCommand(env, msg);
     if (msg.document) return await handleDocument(env, msg);
     const text = msg.text || msg.caption || "";
-    if (text && LINK_RE2.test(text)) return await handleText(env, msg, text);
+    if (text && !text.startsWith("/")) {
+      const session = await getSession(env, msg.chat.id);
+      if (session && session.stage === "password") {
+        return await handlePasswordInput(env, msg, text.trim());
+      }
+    }
+    if (text && findLinks(text).length > 0) return await handleText(env, msg, text);
     if (text) return await handlePlain(env, msg, text);
   } catch (e) {
     const detail = `[${msg.chat && (msg.chat.title || msg.chat.first_name) || msg.chat?.id}] ${e.message}`;
@@ -8717,6 +9095,50 @@ async function handleCommand(env, msg) {
   }
   if (cmd === "/start" || cmd === "/help") {
     await sendMessage(env, chatId, helpText());
+    return;
+  }
+  if (cmd === "/format") {
+    await sendMessage(env, chatId, formatListText());
+    return;
+  }
+  if (cmd === "/batal") {
+    const session = await getSession(env, chatId);
+    if (session && session.stage === "password") {
+      await setSession(env, chatId, null);
+      await sendMessage(env, chatId, "\u2705 Sesi input password <b>dibatalkan</b>. Kirim file config lain kapan saja.");
+    } else {
+      await sendMessage(env, chatId, "\u24D8 Tidak ada sesi aktif. Kirim file config untuk mulai.");
+    }
+    return;
+  }
+  if (cmd === "/bc") {
+    if (String(msg.from?.id) !== String(env.ADMIN_ID)) {
+      if (isPrivate) await sendMessage(env, chatId, "\u26D4 Khusus admin.");
+      return;
+    }
+    const text = (msg.text || "").split(/\s+/).slice(1).join(" ").trim();
+    if (!text) {
+      await sendMessage(env, chatId, "Pemakaian: <code>/bc pengumuman-untuk-grup</code>");
+      return;
+    }
+    const chats = await listGroups(env);
+    if (chats.length === 0) {
+      await sendMessage(env, chatId, "\u24D8 Belum ada grup tersimpan. Tambahkan bot ke grup lalu kirim pesan apa pun di grup itu.");
+      return;
+    }
+    let ok = 0;
+    let fail = 0;
+    for (const target of chats) {
+      try {
+        await sendMessage(env, target, `\u{1F4E2} <b>PENGUMUMAN</b>
+
+${escapeHtml(text)}`);
+        ok += 1;
+      } catch {
+        fail += 1;
+      }
+    }
+    await sendMessage(env, chatId, `Broadcast selesai: ${ok} terkirim, ${fail} gagal dari ${chats.length} grup.`);
     return;
   }
   if (cmd === "/ping") {
@@ -8773,10 +9195,8 @@ async function handleDocument(env, msg) {
   const chatId = msg.chat.id;
   const isPrivate = msg.chat.type === "private";
   const fileName = doc.file_name || "config";
-  const lower = fileName.toLowerCase();
-  const dot = lower.lastIndexOf(".");
-  const ext = dot >= 0 ? lower.slice(dot) : "";
-  const known = KNOWN_EXT.has(ext);
+  const ext = resolveExt(fileName);
+  const known = appForExt(ext) !== null || PLAIN_EXT.has(`.${ext}`);
   if ((doc.file_size || 0) > MAX_FILE) {
     await sendMessage(env, chatId, `\u{1F4D6} File terlalu besar (${Math.round((doc.file_size || 0) / KB)} KB). Batas 20 MB.`);
     return;
@@ -8789,17 +9209,65 @@ async function handleDocument(env, msg) {
   if (!file.file_path) throw new Error("getFile tidak mengembalikan file_path");
   const bytes = await downloadFile(env, file.file_path);
   const result = await sniff13(bytes, fileName);
+  if (!result.ok && result.message && /password/i.test(result.message) && isPrivate) {
+    await setSession(env, chatId, { fileId: doc.file_id, fileName, stage: "password", attempts: 0 });
+    await sendMessage(
+      env,
+      chatId,
+      "\u{1F510} <b>File ini diproteksi password.</b>\n\nKirim password-nya di chat ini, atau ketik /batal untuk membatalkan.",
+      { reply_to_message_id: msg.message_id }
+    );
+    return;
+  }
   if (!result.ok && !known && !isPrivate) {
     await sendMessage(
       env,
       chatId,
       `\u{1F4C4} <b>${escapeHtml(fileName)}</b> bukan format config yang dikenali.
-Kirim file .hc .ehi .dark .ziv .nm .hat .tls .v2box .slip .bpf atau link config.`,
+Kirim file config yang didukung (ketik /format) atau link config.`,
       { reply_to_message_id: msg.message_id }
     );
     return;
   }
   await replyResult(env, msg, result, true);
+}
+function resolveExt(fileName) {
+  const lower = String(fileName || "").toLowerCase();
+  const dot = lower.lastIndexOf(".");
+  const ext = dot >= 0 ? lower.slice(dot + 1) : "";
+  if (ext === "txt" && dot > 0) {
+    const dot2 = lower.lastIndexOf(".", dot - 1);
+    const inner = dot2 >= 0 ? lower.slice(dot2 + 1, dot) : "";
+    if (appForExt(inner)) return inner;
+  }
+  return ext;
+}
+async function handlePasswordInput(env, msg, password) {
+  const chatId = msg.chat.id;
+  const session = await getSession(env, chatId);
+  if (!session || session.stage !== "password") return;
+  const attempts = (session.attempts || 0) + 1;
+  let result = null;
+  try {
+    const file = await api(env, "getFile", { file_id: session.fileId });
+    const bytes = await downloadFile(env, file.file_path);
+    result = await sniff13(bytes, session.fileName, { password });
+  } catch (e) {
+    result = { ok: false, message: e.message, fileName: session.fileName };
+  }
+  if (result && result.ok) {
+    await setSession(env, chatId, null);
+    await replyResult(env, msg, result);
+    return;
+  }
+  if (attempts >= 5) {
+    await setSession(env, chatId, null);
+    await sendMessage(env, chatId, "\u274C Sudah 5 kali gagal. Sesi dibatalkan \u2014 kirim ulang file untuk mulai lagi.");
+    return;
+  }
+  session.attempts = attempts;
+  await setSession(env, chatId, session);
+  await sendMessage(env, chatId, `\u274C Password salah atau belum cocok (${attempts}/5). Coba lagi, atau /batal untuk membatalkan.`);
 }
 async function replyResult(env, msg, result, isErrorCard = false) {
   const chatId = msg.chat.id;

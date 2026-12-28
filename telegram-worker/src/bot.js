@@ -14,6 +14,8 @@
 
 import { sniff, sniffText } from './engine/index.js';
 import { sanitizeText } from './engine/bytes.js';
+import { findLinks } from './engine/sharelink.js';
+import { appForExt, formatListText } from './engine/formats.js';
 import {
   buildResultMessages,
   buildErrorMessages,
@@ -27,12 +29,7 @@ const KB = 1024;
 const MAX_FILE = 19 * 1024 * KB; // Bot API file download limit 20 MB, sisakan margin
 const MAX_MSG = 4000;
 
-const KNOWN_EXT = new Set([
-  '.hc', '.ehi', '.dark', '.ziv', '.nm', '.hat', '.tls',
-  '.v2box', '.slip', '.bpf', '.txt', '.json', '.conf', '.ini', '.yaml', '.yml',
-]);
-
-const LINK_RE = /\b(vmess|vless|trojan|ssr|ss|hysteria2|hysteria|tuic|ssh):\/\//i;
+const PLAIN_EXT = new Set(['.txt', '.json', '.conf', '.ini', '.yaml', '.yml', '.log']);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -256,6 +253,79 @@ export async function ensureWebhook(env, { claimIfEmpty = false, force = false, 
 }
 
 // ---------------------------------------------------------------------------
+// Penyimpanan sederhana: KV Cloudflare (binding STORE) bila tersedia, kalau
+// tidak fallback ke Map per-isolate (fungsional, tapi hilang saat isolate
+// di-recycle). Dipakai untuk sesi password & daftar grup broadcast.
+// ---------------------------------------------------------------------------
+
+const memSessions = new Map();
+const memGroups = new Map();
+
+function kv(env) {
+  return env.STORE || null;
+}
+
+export async function getSession(env, chatId) {
+  const s = kv(env);
+  if (s) {
+    try {
+      const raw = await s.get(`session:${chatId}`);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }
+  return memSessions.get(chatId) || null;
+}
+
+export async function setSession(env, chatId, value) {
+  const s = kv(env);
+  if (s) {
+    try {
+      if (value === null) await s.delete(`session:${chatId}`);
+      else await s.put(`session:${chatId}`, JSON.stringify(value));
+      return;
+    } catch {
+      // KV bermasalah → lanjut ke fallback memori
+    }
+  }
+  if (value === null) memSessions.delete(chatId);
+  else memSessions.set(chatId, value);
+}
+
+export async function registerGroup(env, chatId, title) {
+  const s = kv(env);
+  if (s) {
+    try {
+      await s.put(`group:${chatId}`, String(title || 'grup').slice(0, 120));
+      return;
+    } catch {
+      // fallback memori
+    }
+  }
+  memGroups.set(chatId, String(title || 'grup').slice(0, 120));
+}
+
+export async function listGroups(env) {
+  const s = kv(env);
+  if (s) {
+    try {
+      const out = [];
+      let cursor;
+      do {
+        const page = await s.list({ prefix: 'group:', cursor });
+        for (const key of page.keys) out.push(key.name.slice('group:'.length));
+        cursor = page.list_complete ? undefined : page.cursor;
+      } while (cursor);
+      return out;
+    } catch {
+      return [...memGroups.keys()];
+    }
+  }
+  return [...memGroups.keys()];
+}
+
+// ---------------------------------------------------------------------------
 // Update handling
 // ---------------------------------------------------------------------------
 
@@ -264,11 +334,22 @@ export async function handleUpdate(env, update) {
   if (!msg) return;
   if (msg.from && msg.from.is_bot) return; // abaikan bot & pesan sendiri
 
+  // Catat grup untuk /bc (broadcast admin). Fire & forget.
+  if (msg.chat && (msg.chat.type === 'group' || msg.chat.type === 'supergroup')) {
+    registerGroup(env, msg.chat.id, msg.chat.title).catch(() => {});
+  }
+
   try {
     if (msg.text && msg.text.startsWith('/')) return await handleCommand(env, msg);
     if (msg.document) return await handleDocument(env, msg);
     const text = msg.text || msg.caption || '';
-    if (text && LINK_RE.test(text)) return await handleText(env, msg, text);
+    if (text && !text.startsWith('/')) {
+      const session = await getSession(env, msg.chat.id);
+      if (session && session.stage === 'password') {
+        return await handlePasswordInput(env, msg, text.trim());
+      }
+    }
+    if (text && findLinks(text).length > 0) return await handleText(env, msg, text);
     if (text) return await handlePlain(env, msg, text);
   } catch (e) {
     const detail = `[${(msg.chat && (msg.chat.title || msg.chat.first_name)) || msg.chat?.id}] ${e.message}`;
@@ -300,6 +381,48 @@ async function handleCommand(env, msg) {
 
   if (cmd === '/start' || cmd === '/help') {
     await sendMessage(env, chatId, helpText());
+    return;
+  }
+  if (cmd === '/format') {
+    await sendMessage(env, chatId, formatListText());
+    return;
+  }
+  if (cmd === '/batal') {
+    const session = await getSession(env, chatId);
+    if (session && session.stage === 'password') {
+      await setSession(env, chatId, null);
+      await sendMessage(env, chatId, '✅ Sesi input password <b>dibatalkan</b>. Kirim file config lain kapan saja.');
+    } else {
+      await sendMessage(env, chatId, 'ⓘ Tidak ada sesi aktif. Kirim file config untuk mulai.');
+    }
+    return;
+  }
+  if (cmd === '/bc') {
+    if (String(msg.from?.id) !== String(env.ADMIN_ID)) {
+      if (isPrivate) await sendMessage(env, chatId, '\u26d4 Khusus admin.');
+      return;
+    }
+    const text = (msg.text || '').split(/\s+/).slice(1).join(' ').trim();
+    if (!text) {
+      await sendMessage(env, chatId, 'Pemakaian: <code>/bc pengumuman-untuk-grup</code>');
+      return;
+    }
+    const chats = await listGroups(env);
+    if (chats.length === 0) {
+      await sendMessage(env, chatId, 'ⓘ Belum ada grup tersimpan. Tambahkan bot ke grup lalu kirim pesan apa pun di grup itu.');
+      return;
+    }
+    let ok = 0;
+    let fail = 0;
+    for (const target of chats) {
+      try {
+        await sendMessage(env, target, `📢 <b>PENGUMUMAN</b>\n\n${escapeHtml(text)}`);
+        ok += 1;
+      } catch {
+        fail += 1;
+      }
+    }
+    await sendMessage(env, chatId, `Broadcast selesai: ${ok} terkirim, ${fail} gagal dari ${chats.length} grup.`);
     return;
   }
   if (cmd === '/ping') {
@@ -359,10 +482,8 @@ async function handleDocument(env, msg) {
   const chatId = msg.chat.id;
   const isPrivate = msg.chat.type === 'private';
   const fileName = doc.file_name || 'config';
-  const lower = fileName.toLowerCase();
-  const dot = lower.lastIndexOf('.');
-  const ext = dot >= 0 ? lower.slice(dot) : '';
-  const known = KNOWN_EXT.has(ext);
+  const ext = resolveExt(fileName);
+  const known = appForExt(ext) !== null || PLAIN_EXT.has(`.${ext}`);
 
   if ((doc.file_size || 0) > MAX_FILE) {
     await sendMessage(env, chatId, `\ud83d\udcd6 File terlalu besar (${Math.round((doc.file_size || 0) / KB)} KB). Batas 20 MB.`);
@@ -379,19 +500,75 @@ async function handleDocument(env, msg) {
 
   const result = await sniff(bytes, fileName);
 
+  // File diproteksi password user (mis. export V2Box) → mulai sesi input
+  // password, hanya di chat pribadi supaya password tidak bocor di grup.
+  if (!result.ok && result.message && /password/i.test(result.message) && isPrivate) {
+    await setSession(env, chatId, { fileId: doc.file_id, fileName, stage: 'password', attempts: 0 });
+    await sendMessage(
+      env,
+      chatId,
+      '🔐 <b>File ini diproteksi password.</b>\n\n' +
+      'Kirim password-nya di chat ini, atau ketik /batal untuk membatalkan.',
+      { reply_to_message_id: msg.message_id },
+    );
+    return;
+  }
+
   if (!result.ok && !known && !isPrivate) {
     // Anti diam di grup: file acak tetap dibalas singkat, bukan didiamkan.
     await sendMessage(
       env,
       chatId,
       `📄 <b>${escapeHtml(fileName)}</b> bukan format config yang dikenali.\n` +
-      'Kirim file .hc .ehi .dark .ziv .nm .hat .tls .v2box .slip .bpf atau link config.',
+      'Kirim file config yang didukung (ketik /format) atau link config.',
       { reply_to_message_id: msg.message_id },
     );
     return;
   }
   // Privat + file tak dikenal → kartu error lengkap + pratinjau HEX untuk investigasi.
   await replyResult(env, msg, result, true);
+}
+
+/** config.ktr.txt → "ktr" (ekstensi ganda di atas .txt tetap dikenali). */
+function resolveExt(fileName) {
+  const lower = String(fileName || '').toLowerCase();
+  const dot = lower.lastIndexOf('.');
+  const ext = dot >= 0 ? lower.slice(dot + 1) : '';
+  if (ext === 'txt' && dot > 0) {
+    const dot2 = lower.lastIndexOf('.', dot - 1);
+    const inner = dot2 >= 0 ? lower.slice(dot2 + 1, dot) : '';
+    if (appForExt(inner)) return inner;
+  }
+  return ext;
+}
+
+/** Input password dari sesi: coba buka ulang file dengan password user. */
+async function handlePasswordInput(env, msg, password) {
+  const chatId = msg.chat.id;
+  const session = await getSession(env, chatId);
+  if (!session || session.stage !== 'password') return;
+  const attempts = (session.attempts || 0) + 1;
+  let result = null;
+  try {
+    const file = await api(env, 'getFile', { file_id: session.fileId });
+    const bytes = await downloadFile(env, file.file_path);
+    result = await sniff(bytes, session.fileName, { password });
+  } catch (e) {
+    result = { ok: false, message: e.message, fileName: session.fileName };
+  }
+  if (result && result.ok) {
+    await setSession(env, chatId, null);
+    await replyResult(env, msg, result);
+    return;
+  }
+  if (attempts >= 5) {
+    await setSession(env, chatId, null);
+    await sendMessage(env, chatId, '❌ Sudah 5 kali gagal. Sesi dibatalkan — kirim ulang file untuk mulai lagi.');
+    return;
+  }
+  session.attempts = attempts;
+  await setSession(env, chatId, session);
+  await sendMessage(env, chatId, `❌ Password salah atau belum cocok (${attempts}/5). Coba lagi, atau /batal untuk membatalkan.`);
 }
 
 async function replyResult(env, msg, result, isErrorCard = false) {

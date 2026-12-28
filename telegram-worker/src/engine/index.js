@@ -28,6 +28,7 @@ import {
   findLinks,
   parseLink as shareLinkParseLink,
 } from "./sharelink.js";
+import { appForExt, fileLabelForExt } from "./formats.js";
 import * as HC_LEGACY from "./sniffers/hcLegacy.js";
 import * as HC_MODERN from "./sniffers/hcModern.js";
 import * as HC_X from "./sniffers/hcX.js";
@@ -55,7 +56,7 @@ function allSniffers() {
     ["ziv", (b, f) => ZIV.sniff(b, f)],
     ["hat", (b, f) => HAT.sniff(b, f)],
     ["tls", (b, f) => TLS.sniff(b, f)],
-    ["v2box", (b, f) => V2BOX.sniff(b, f)],
+    ["v2box", (b, f, o) => V2BOX.sniff(b, f, o)],
     ["slip", (b, f) => SLIP.sniff(b, f)],
     ["bpf", (b, f) => BPF.sniff(b, f)],
   ];
@@ -93,21 +94,32 @@ function orderFor(ext) {
  *
  * @param {Uint8Array} bytes raw file bytes
  * @param {string} fileName file name (extension drives the sniffer order)
+ * @param {{password?: string}} [opts] opsional — password sesi input bot
+ *   (mis. export V2Box terproteksi password)
  * @returns {Promise<{ok:boolean, fileName:string, sizeBytes:number,
  *   formatName:string, keyInfo:(string|null),
  *   summary:Array<[string,string]>, prettyJson:(string|null),
  *   rawPreview:(string|null), message:(string|null)}>}
  */
-export async function sniff(bytes, fileName) {
-  const dotIndex = fileName.lastIndexOf(".");
-  const ext = dotIndex === -1 ? "" : fileName.slice(dotIndex + 1).toLowerCase();
+export async function sniff(bytes, fileName, opts = {}) {
+  let dotIndex = fileName.lastIndexOf(".");
+  let ext = dotIndex === -1 ? "" : fileName.slice(dotIndex + 1).toLowerCase();
+  // Ekstensi ganda: config.ktr.txt → perlakukan sebagai .ktr (daftar
+  // referensi memakai pola ".ktr dan .ktr.txt").
+  if (ext === "txt" && dotIndex > 0) {
+    const dot2 = fileName.slice(0, dotIndex).lastIndexOf(".");
+    const inner = dot2 >= 0 ? fileName.slice(dot2 + 1, dotIndex).toLowerCase() : "";
+    if (appForExt(inner) !== null) ext = inner;
+  }
   const order = orderFor(ext);
+  const extLabel = fileLabelForExt(ext);
 
   const attempts = [bytes];
   const repaired = repairMojibake(bytes);
   if (repaired !== null && !contentEquals(repaired, bytes)) attempts.push(repaired);
 
   let primaryError = null;
+  let passwordError = null;
   const tried = [];
   for (const [attemptIndex, candidate] of attempts.entries()) {
     const triedThisPass = new Set();
@@ -118,17 +130,34 @@ export async function sniff(bytes, fileName) {
       const handler = allSniffers().find(([name]) => name === which)?.[1];
       if (handler === undefined) continue;
       try {
-        return sanitizeOutcome(await handler(candidate, fileName));
+        return sanitizeOutcome(await handler(candidate, fileName, opts));
       } catch (e) {
-        if (attemptIndex === 0 && primaryError === null) {
-          primaryError = e && e.message ? e.message : String(e);
+        const msg = e && e.message ? e.message : String(e);
+        if (attemptIndex === 0 && primaryError === null) primaryError = msg;
+        if (passwordError === null && /Export V2Box ini diproteksi password/i.test(msg)) {
+          passwordError = msg;
         }
       }
     }
 
-    // Last resort: maybe the file is simply not encrypted.
-    const plain = await sniffPlain(candidate, fileName);
-    if (plain !== null) return sanitizeOutcome(plain);
+    // Last resort: maybe the file is simply not encrypted. KECUALI file yang
+    // terdeteksi diproteksi password user — isi terenkripsi tidak boleh
+    // bocor sebagai "JSON biasa"; minta password lewat sesi bot.
+    const plain = await sniffPlain(candidate, fileName, extLabel);
+    if (plain !== null) {
+      if (passwordError === null) return sanitizeOutcome(plain);
+      return sanitizeOutcome({
+        ok: false,
+        formatName: "Tidak dikenali",
+        fileName,
+        sizeBytes: bytes.length,
+        keyInfo: null,
+        summary: [],
+        prettyJson: null,
+        message: passwordError,
+        rawPreview: null,
+      });
+    }
   }
 
   const repairNote = attempts.length > 1
@@ -147,9 +176,13 @@ export async function sniff(bytes, fileName) {
       "\n\nSemua mesin dekripsi sudah dicoba satu per satu: " +
       tried.join(", ") +
       repairNote +
-      "\n\nFormat yang didukung: .hc (modern HCX4/n11/n15/n19 + legacy 810 + content + " +
-      "CJK-AES), .ehi, .dark, .ziv, .nm, .hat, .tls, .v2box, .slip, .bpf. File mungkin " +
-      "dibuat app versi lebih baru, diproteksi password/HWID, atau format lain lagi.",
+      "\n\nFormat yang didukung: .hc (modern HCX4/n11/n15/n19 + legacy + CJK-AES), " +
+      ".ehi, .dark/.dt, .ziv, .nm, .hat, .tls, .v2box, .slip, .bpf, .ktr, .nad, " +
+      ".xveon/.xvn, .npvs, .npvt, .1ftnl, .ssc, .sip, .tnl, .v2, .sa, .st, .rr, " +
+      ".nx, .nv, .pkconfig, .cld, .kozel, .lwk, .ct, .idl — plus semua link/URI " +
+      "(vmess, vless, trojan, ss, ssh, zivpn://, dark://, nad://, nm-*, dll). " +
+      "File mungkin dibuat app versi lebih baru, diproteksi password/HWID, " +
+      "atau format enkripsi lain lagi.",
     rawPreview: rawPreview(bytes),
   });
 }
@@ -213,12 +246,14 @@ function sanitizeOutcome(outcome) {
 
 /**
  * Plain-content fallback: pretty-prints unencrypted JSON, tunnel share
- * links, base64-wrapped text, or key:value config text.
+ * links, base64-wrapped text, or key:value config text. extLabel = nama
+ * aplikasi dari ekstensi file (mis. "KPN Tunnel Revolution (.ktr)") — dipakai
+ * sebagai formatName supaya hasil menyebut aplikasi aslinya.
  */
-async function sniffPlain(bytes, fileName) {
+async function sniffPlain(bytes, fileName, extLabel = null) {
   const text = utf8OrNull(bytes);
   if (text !== null && !isBlankText(text) && isMostlyAsciiPrintable(text)) {
-    const outcome = classifyPlainText(text.trim(), false, fileName, bytes.length);
+    const outcome = classifyPlainText(text.trim(), false, fileName, bytes.length, extLabel);
     if (outcome !== null) return outcome;
   }
 
@@ -234,7 +269,7 @@ async function sniffPlain(bytes, fileName) {
       if (inner === null) return null;
       const innerTrim = inner.trim();
       if (innerTrim.length > 0 && !isBlankText(innerTrim) && isMostlyAsciiPrintable(innerTrim)) {
-        const outcome = classifyPlainText(innerTrim, true, fileName, bytes.length);
+        const outcome = classifyPlainText(innerTrim, true, fileName, bytes.length, extLabel);
         if (outcome !== null) return outcome;
       }
     } catch {
@@ -259,20 +294,20 @@ function parsesAsJson(text) {
 }
 
 /** Structure detection shared by raw text and base64-decoded inner text. */
-function classifyPlainText(trimmed, base64Wrapped, fileName, sizeBytes) {
+function classifyPlainText(trimmed, base64Wrapped, fileName, sizeBytes, extLabel = null) {
   // 1. JSON document
   if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
     if (parsesAsJson(trimmed)) {
-      const prefix = base64Wrapped
-        ? "Base64 → JSON (tanpa enkripsi)"
-        : "JSON biasa (tidak terenkripsi)";
-      return plainJsonOutcome(trimmed, prefix, fileName, sizeBytes);
+      const detail = base64Wrapped
+        ? "Base64 → JSON (isi terbaca tanpa enkripsi)"
+        : "JSON (isi terbaca tanpa enkripsi)";
+      return plainJsonOutcome(trimmed, detail, fileName, sizeBytes, extLabel);
     }
   }
 
-  // 2. Tunnel share links (vmess://, vless://, trojan://, ss://, ...)
+  // 2. Tunnel share links (vmess://, vless://, zivpn://, nad://, nm-*, ...)
   const links = findLinks(trimmed);
-  if (links.length > 0) return linkOutcome(links, trimmed, fileName, sizeBytes);
+  if (links.length > 0) return linkOutcome(links, trimmed, fileName, sizeBytes, extLabel);
 
   // 3. key: value / key = value style config text (HTTP Injector style)
   const kvLines = [...trimmed.matchAll(KEY_VALUE_LINE)];
@@ -282,26 +317,34 @@ function classifyPlainText(trimmed, base64Wrapped, fileName, sizeBytes) {
       return [key, match[2].trim().slice(0, 4000)];
     });
     const label = base64Wrapped
-      ? "Base64 → teks config (tanpa enkripsi)"
-      : "Teks config (tidak terenkripsi)";
-    return plainRowsOutcome(rows, trimmed, label, fileName, sizeBytes);
+      ? "Base64 → teks config (isi terbaca tanpa enkripsi)"
+      : "Teks config (isi terbaca tanpa enkripsi)";
+    return plainRowsOutcome(rows, trimmed, label, fileName, sizeBytes, extLabel);
   }
 
-  // 4. Raw payload text with [crlf] markers
+  // 4. Raw payload text with [crlf] markers — baris key:value di sekitar
+  //    payload (proxy:, sni:, user:, ...) ikut dirangkul.
   if (
     trimmed.toLowerCase().includes("[crlf]") ||
     trimmed.toLowerCase().includes("[lf]")
   ) {
-    const rows = [["payload", trimmed.slice(0, 600)]];
+    const rows = [];
+    for (const match of kvLines.slice(0, 20)) {
+      const key = match[1].trim().toLowerCase().split(" ").join("_");
+      rows.push([key, match[2].trim().slice(0, 4000)]);
+    }
+    if (!rows.some(([k]) => k === "payload")) {
+      rows.push(["payload", trimmed.slice(0, 600)]);
+    }
     const label = base64Wrapped
-      ? "Base64 → payload (tanpa enkripsi)"
-      : "Payload mentah (tanpa enkripsi)";
-    return plainRowsOutcome(rows, trimmed, label, fileName, sizeBytes);
+      ? "Base64 → payload (isi terbaca tanpa enkripsi)"
+      : "Payload mentah (isi terbaca tanpa enkripsi)";
+    return plainRowsOutcome(rows, trimmed, label, fileName, sizeBytes, extLabel);
   }
   return null;
 }
 
-function plainJsonOutcome(json, label, fileName, sizeBytes) {
+function plainJsonOutcome(json, label, fileName, sizeBytes, extLabel = null) {
   let pretty;
   try {
     pretty = gsonPretty(JSON.parse(json));
@@ -310,10 +353,10 @@ function plainJsonOutcome(json, label, fileName, sizeBytes) {
   }
   return {
     ok: true,
-    formatName: label,
+    formatName: extLabel ?? label,
     fileName,
     sizeBytes,
-    keyInfo: "Tanpa enkripsi",
+    keyInfo: label,
     summary: interestingRows(json),
     prettyJson: pretty,
     message: null,
@@ -322,7 +365,7 @@ function plainJsonOutcome(json, label, fileName, sizeBytes) {
   };
 }
 
-function linkOutcome(links, fullText, fileName, sizeBytes) {
+function linkOutcome(links, fullText, fileName, sizeBytes, extLabel = null) {
   const parsed = links.slice(0, 10).map((link) => {
     const fields = shareLinkParseLink(link);
     const doc = { link: link.slice(0, 400) };
@@ -367,10 +410,10 @@ function linkOutcome(links, fullText, fileName, sizeBytes) {
   }
   return {
     ok: true,
-    formatName: shareLinkFileLabel(links),
+    formatName: extLabel ?? shareLinkFileLabel(links),
     fileName,
     sizeBytes,
-    keyInfo: "Tanpa enkripsi",
+    keyInfo: "Isi link terbaca tanpa enkripsi",
     summary,
     prettyJson: pretty,
     message: null,
@@ -379,7 +422,7 @@ function linkOutcome(links, fullText, fileName, sizeBytes) {
   };
 }
 
-function plainRowsOutcome(rows, fullText, label, fileName, sizeBytes) {
+function plainRowsOutcome(rows, fullText, label, fileName, sizeBytes, extLabel = null) {
   const doc = { format: label };
   for (const [key, value] of rows) {
     const uniqueKey = key in doc ? `${key} (2)` : key;
@@ -394,10 +437,10 @@ function plainRowsOutcome(rows, fullText, label, fileName, sizeBytes) {
   }
   return {
     ok: true,
-    formatName: label,
+    formatName: extLabel ?? label,
     fileName,
     sizeBytes,
-    keyInfo: "Tanpa enkripsi",
+    keyInfo: label,
     summary: rows,
     prettyJson: pretty,
     message: null,

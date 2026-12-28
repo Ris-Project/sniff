@@ -46,6 +46,25 @@ jobs:
             echo "deploy=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Ensure KV namespace (STORE)
+        if: steps.check.outputs.deploy == 'true'
+        working-directory: telegram-worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          ID=$(npx wrangler kv namespace list 2>/dev/null | jq -r '.[] | select(.title | endswith("sniff-STORE")) | .id' | head -1 || true)
+          if [ -z "$ID" ]; then
+            npx wrangler kv namespace create STORE || true
+            ID=$(npx wrangler kv namespace list 2>/dev/null | jq -r '.[] | select(.title | endswith("sniff-STORE")) | .id' | head -1 || true)
+          fi
+          if [ -z "$ID" ]; then
+            echo "::warning::Gagal membuat KV namespace STORE — deploy lanjut tanpa KV (sesi password & /bc memakai memori)."
+          else
+            sed -i "s/REPLACE_KV_ID_STORE/$ID/" wrangler.toml
+            echo "KV STORE: $ID"
+          fi
+
       - name: Deploy worker ke Cloudflare
         if: steps.check.outputs.deploy == 'true'
         working-directory: telegram-worker
