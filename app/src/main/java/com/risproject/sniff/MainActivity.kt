@@ -11,6 +11,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -94,7 +95,7 @@ private val GradientCardBorder = Brush.linearGradient(
     )
 )
 private val GradientPage = Brush.verticalGradient(
-    listOf(Color(0xFF0A1422), Color(0xFF04070D), Color(0xFF000000))
+    listOf(Color(0xFF12354F), Color(0xFF071018), Color(0xFF000000))
 )
 private val GradientTelegram = Brush.horizontalGradient(
     listOf(Color(0xFF2AABEE), Color(0xFF1B87BC))
@@ -109,7 +110,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // Status bar: ikon selalu PUTIH di atas latar navy aplikasi. Tanpa ini,
+        // HP dengan tema sistem terang memakai ikon gelap → tak terbaca di
+        // area atas yang gelap (jam/baterai tidak terlihat).
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
         incomingIntent.value = intent
         setContent {
             SniffTheme {
