@@ -108,12 +108,22 @@ class HttpCustomXSniffer {
         prebuiltSummary: List<Pair<String, String>>? = null
     ): SniffOutcome {
         val trimmed = text.trim()
+        // LENGKAP: baris section yang sudah jadi didahulukan, lalu baris lain
+        // dari teks terformat (mis. profil HPC1 "host: 1.2.3.4") menyusul
+        // tanpa duplikat — paritas dengan hcX.js outcome().
         val summary: List<Pair<String, String>> = prebuiltSummary?.takeIf { it.isNotEmpty() }
-            ?: if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-                SniffEngine.interestingRows(trimmed)
-            } else {
-                LINE_ONLY_REGEX.findAll(trimmed).map { it.groupValues[1] to it.groupValues[2] }.toList()
-            }
+            ?.let { prebuilt ->
+                val seen = prebuilt.mapTo(mutableSetOf()) { (key, _) -> key.lowercase() }
+                val textRows = LINE_ONLY_REGEX.findAll(trimmed)
+                    .map { it.groupValues[1] to it.groupValues[2] }
+                    .filter { (key, _) -> seen.add(key.lowercase()) }
+                    .toList()
+                prebuilt + textRows
+            } ?: if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+            SniffEngine.interestingRows(trimmed)
+        } else {
+            LINE_ONLY_REGEX.findAll(trimmed).map { it.groupValues[1] to it.groupValues[2] }.toList()
+        }
         val lockSuffix = lockNote?.let { " • $it" } ?: ""
         return SniffOutcome(
             ok = true,
