@@ -996,13 +996,32 @@ function afterLastDot(prefix) {
 var LINK_RE = /\b(vmess|vless|trojan|ss|ssr|ssh|sftp|socks|socks5|hysteria|hysteria2|hy2|tuic|juicity|naive|snell|mieru):\/\/[^\s"'<>]+/gi;
 var USER_KEYS = /* @__PURE__ */ new Set(["user", "username", "email", "login", "account"]);
 var PASS_KEYS = /* @__PURE__ */ new Set(["pass", "password", "pwd"]);
-var HOST_KEYS = /* @__PURE__ */ new Set(["host", "address", "server", "add", "hostname", "ip", "bug", "proxy"]);
+var HOST_KEYS = /* @__PURE__ */ new Set(["host", "address", "server", "add", "hostname", "ip", "bug"]);
+var HOST_FALLBACK_KEYS = /* @__PURE__ */ new Set(["proxy"]);
 var PORT_KEYS = /* @__PURE__ */ new Set(["port"]);
 var FIELD_PREFIXES = ["ssh_", "vless_", "vmess_", "v2ray_", "v2_", "proxy_", "server_"];
+var EXTRA_KEYS = /* @__PURE__ */ new Map([
+  ["payload", "payload"],
+  ["proxy", "proxy"],
+  ["sni", "sni"],
+  ["bug", "sni"],
+  ["bug_sni", "sni"],
+  ["snibug", "sni"],
+  ["ns", "ns"],
+  ["nameserver", "ns"],
+  ["dns", "ns"],
+  ["dns_server", "ns"],
+  ["public_dns", "ns"],
+  ["slowdns_ns", "ns"],
+  ["dns_ns", "ns"]
+]);
+var EXTRA_ORDER = ["sni", "payload", "proxy", "ns"];
+var EXTRA_LABELS = { sni: "Bug SNI", payload: "Payload", proxy: "Proxy", ns: "NS" };
 var BRACKET_KEY = /^(.*?)\s*\[([^\]]*)\]$/;
 var HOST_PORT_LINE = /^(\[[^\]]+\]|[^:\s]+):(\d{1,5})$/;
 var MAX_ACCOUNTS = 50;
-var MAX_LINE = 1e3;
+var MAX_LINE = 1500;
+var MAX_VALUE = 400;
 function extractAccounts(outcome3) {
   if (!outcome3 || outcome3.ok !== true) return [];
   const seen = /* @__PURE__ */ new Set();
@@ -1031,7 +1050,8 @@ function extractAccounts(outcome3) {
       }
     }
   }
-  for (const line of summarizeAccounts(outcome3.summary || [])) push(line);
+  const jsonExtras = outcome3.prettyJson ? extrasFromJson(outcome3.prettyJson) : {};
+  for (const entry of summarizeAccounts(outcome3.summary || [], jsonExtras)) push(entry);
   if (outcome3.prettyJson) {
     let root = null;
     try {
@@ -1052,9 +1072,14 @@ function bareFromSshLink(link) {
   const cut = hostPart.search(/[?#]/);
   if (cut !== -1) hostPart = hostPart.slice(0, cut);
   if (!creds || !hostPart) return null;
-  return `${creds}@${hostPart}`.slice(0, MAX_LINE);
+  const colon = creds.indexOf(":");
+  const user = colon === -1 ? creds : creds.slice(0, colon);
+  const pass = colon === -1 ? "" : creds.slice(colon + 1);
+  if (!user) return null;
+  const cred = pass !== "" ? `${user}:${pass}` : user;
+  return `${hostPart}@${cred}`.slice(0, MAX_LINE);
 }
-function fieldOf(name) {
+function normalizeField(name) {
   let f = String(name).trim().toLowerCase();
   for (const prefix of FIELD_PREFIXES) {
     if (f.startsWith(prefix)) {
@@ -1062,13 +1087,56 @@ function fieldOf(name) {
       break;
     }
   }
+  return f;
+}
+function fieldOf(name) {
+  const f = normalizeField(name);
   if (USER_KEYS.has(f)) return "user";
   if (PASS_KEYS.has(f)) return "pass";
   if (HOST_KEYS.has(f)) return "host";
+  if (HOST_FALLBACK_KEYS.has(f)) return "proxyhost";
   if (PORT_KEYS.has(f)) return "port";
   return null;
 }
-function summarizeAccounts(summary) {
+function extraOf(name) {
+  return EXTRA_KEYS.get(normalizeField(name)) || null;
+}
+function newGroup() {
+  return { user: null, pass: null, host: null, hostProxy: null, port: null, extras: {} };
+}
+function extrasFromJson(jsonText) {
+  let root = null;
+  try {
+    root = JSON.parse(String(jsonText));
+  } catch {
+    return {};
+  }
+  const extras = {};
+  const visit = (node) => {
+    if (node === null || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      for (const child of node) visit(child);
+      return;
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (value !== null && typeof value === "object") {
+        visit(value);
+        continue;
+      }
+      const extra = extraOf(key);
+      if (extra && extras[extra] === void 0) {
+        if (typeof value === "string" && value.trim() !== "") {
+          extras[extra] = value.trim().slice(0, MAX_VALUE);
+        } else if (typeof value === "number") {
+          extras[extra] = String(value);
+        }
+      }
+    }
+  };
+  visit(root);
+  return extras;
+}
+function summarizeAccounts(summary, jsonExtras = {}) {
   const groups = /* @__PURE__ */ new Map();
   for (const [rawKey, rawValue] of summary) {
     const key = String(rawKey).trim();
@@ -1088,30 +1156,46 @@ function summarizeAccounts(summary) {
         base = base.slice(dot + 1);
       }
     }
-    const field = fieldOf(base);
-    if (field === null) continue;
     const gk = group.toLowerCase();
-    const g = groups.get(gk) || { user: null, pass: null, host: null, port: null };
-    if (g[field] === null) g[field] = value.slice(0, 400);
+    const g = groups.get(gk) || newGroup();
+    const field = fieldOf(base);
+    if (field === "user" && g.user === null) g.user = value.slice(0, MAX_VALUE);
+    else if (field === "pass" && g.pass === null) g.pass = value.slice(0, MAX_VALUE);
+    else if (field === "host" && g.host === null) g.host = value.slice(0, MAX_VALUE);
+    else if (field === "proxyhost" && g.hostProxy === null) g.hostProxy = value.slice(0, MAX_VALUE);
+    else if (field === "port" && g.port === null) g.port = value.slice(0, MAX_VALUE);
+    const extra = extraOf(base);
+    if (extra && g.extras[extra] === void 0) g.extras[extra] = value.slice(0, MAX_VALUE);
     groups.set(gk, g);
   }
   const out = [];
   for (const g of groups.values()) {
-    const user = g.user;
-    if (!user || !g.host) continue;
-    let host = g.host;
-    let port = g.port;
-    if (!port) {
-      const m = HOST_PORT_LINE.exec(host);
-      if (m) {
-        host = m[1];
-        port = m[2];
+    const entryLines = [];
+    let builtAccount = false;
+    const host = g.host || g.hostProxy;
+    if (g.user && host) {
+      let h = host;
+      let port = g.port;
+      if (!port) {
+        const m = HOST_PORT_LINE.exec(h);
+        if (m) {
+          h = m[1];
+          port = m[2];
+        }
+      }
+      h = h.replace(/^\[/, "").replace(/\]$/, "");
+      if (h) {
+        const cred = g.pass ? `${g.user}:${g.pass}` : g.user;
+        entryLines.push(`${h}${port ? `:${port}` : ""}@${cred}`);
+        builtAccount = true;
       }
     }
-    host = host.replace(/^\[/, "").replace(/\]$/, "");
-    if (!host) continue;
-    const cred = g.pass ? `${user}:${g.pass}` : user;
-    out.push(`${cred}@${host}${port ? `:${port}` : ""}`);
+    const extras = { ...jsonExtras, ...g.extras };
+    for (const type of EXTRA_ORDER) {
+      if (extras[type]) entryLines.push(`${EXTRA_LABELS[type]}: ${extras[type]}`);
+    }
+    if (!builtAccount && (g.user || g.pass || g.host || g.port)) continue;
+    if (entryLines.length > 0) out.push(entryLines.join("\n"));
   }
   return out;
 }
@@ -8129,10 +8213,24 @@ function linkOutcome(links, fullText, fileName, sizeBytes) {
     return doc2;
   });
   const summary = [];
+  const seenKeys = /* @__PURE__ */ new Set();
+  let kvCount = 0;
+  for (const match of fullText.matchAll(KEY_VALUE_LINE)) {
+    if (kvCount >= 60) break;
+    const key = match[1].trim().toLowerCase().split(" ").join("_");
+    const value = match[2].trim();
+    if (!value || value.startsWith("//") || seenKeys.has(key)) continue;
+    summary.push([key, value.slice(0, 400)]);
+    seenKeys.add(key);
+    kvCount += 1;
+  }
   const first = parsed[0];
   if (first !== void 0) {
     for (const [key, value] of Object.entries(first)) {
-      if (key !== "link") summary.push([key, value.slice(0, 300)]);
+      if (key !== "link" && !seenKeys.has(key.toLowerCase())) {
+        summary.push([key, value.slice(0, 300)]);
+        seenKeys.add(key.toLowerCase());
+      }
     }
   }
   if (links.length > 1) summary.push(["jumlah link", String(links.length)]);
@@ -8263,20 +8361,35 @@ function docStem(name) {
   const base = String(name || "hasil").replace(/\.[^.]+$/, "").replace(/[^\w.-]+/g, "_");
   return base.slice(0, 40) || "hasil";
 }
+function accountButtons(accounts) {
+  const rows = [];
+  accounts.slice(0, 8).forEach((account, index) => {
+    if (account.length > 256) return;
+    const firstLine = account.split("\n")[0];
+    const scheme = firstLine.includes("://") ? firstLine.slice(0, firstLine.indexOf("://")).toUpperCase() : "SSH";
+    rows.push([{
+      text: `\u{1F4CB} SALIN ${scheme} ${index + 1}`,
+      copy_text: { text: account }
+    }]);
+  });
+  return rows.length > 0 ? { inline_keyboard: rows } : null;
+}
 function buildAccountsMessage(result) {
   const accounts = Array.isArray(result.accounts) ? result.accounts.filter((a) => typeof a === "string" && a.trim() !== "") : [];
   if (accounts.length === 0) return null;
   const body = accounts.join("\n");
+  const buttons = accountButtons(accounts);
   if (body.length <= 3400) {
+    const footer = buttons ? "<b>Ketuk tombol di bawah untuk menyalin:</b>\n" : "<i>Tahan pesan lalu pilih Salin untuk menyalin semua akun.</i>\n";
     const html = `\u{1F517} <b>AKUN SIAP SALIN (${accounts.length})</b>
-<b>Salin semua sekaligus:</b>
-<pre>${escapeHtml(body)}</pre>`;
-    return { html, docText: null, docName: null };
+${footer}<pre>${escapeHtml(body)}</pre>`;
+    return { html, docText: null, docName: null, buttons };
   }
   return {
     html: null,
     docText: body,
-    docName: `akun-${docStem(result.fileName)}.txt`
+    docName: `akun-${docStem(result.fileName)}.txt`,
+    buttons
   };
 }
 function helpText() {
@@ -8452,6 +8565,11 @@ async function sendMessage(env, chatId, html, opts = {}, attempt = 0) {
     if (attempt < 2 && opts.reply_to_message_id && /not found/i.test(desc)) {
       const rest = { ...opts };
       delete rest.reply_to_message_id;
+      return sendMessage(env, chatId, html, rest, attempt + 1);
+    }
+    if (attempt < 2 && opts.reply_markup && /button|keyboard|copy|query/i.test(desc)) {
+      const rest = { ...opts };
+      delete rest.reply_markup;
       return sendMessage(env, chatId, html, rest, attempt + 1);
     }
     if (attempt < 2 && /parse|entity|unsupported|tag/i.test(desc)) {
@@ -8678,7 +8796,9 @@ async function replyResult(env, msg, result, isErrorCard = false) {
     await sendMessage(env, chatId, cardHtml, { reply_to_message_id: replyTo });
     const accounts = buildAccountsMessage(result);
     if (accounts && accounts.html) {
-      await sendMessage(env, chatId, accounts.html);
+      const opts = {};
+      if (accounts.buttons) opts.reply_markup = accounts.buttons;
+      await sendMessage(env, chatId, accounts.html, opts);
     } else if (accounts && accounts.docText) {
       await sendAccountsDocument(env, chatId, accounts.docName, accounts.docText, replyTo);
     }

@@ -648,16 +648,15 @@ private fun ResultCard(result: SniffOutcome) {
                 SelectionContainer {
                     Column(Modifier.padding(10.dp)) {
                         result.accounts.forEachIndexed { index, account ->
-                            val scheme = if (account.contains("://")) {
-                                account.substringBefore("://").uppercase()
-                            } else {
-                                "AKUN"
+                            val firstLine = account.lines().firstOrNull() ?: account
+                            val scheme = when {
+                                firstLine.contains("://") -> firstLine.substringBefore("://").uppercase()
+                                firstLine.contains("@") -> "SSH"
+                                else -> "CFG"
                             }
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { copyText(account, "Akun ${index + 1} disalin") },
-                                verticalAlignment = Alignment.CenterVertically
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Top
                             ) {
                                 PillChip(scheme, AccentCyan, AccentCyan.copy(alpha = 0.10f))
                                 Spacer(Modifier.width(8.dp))
@@ -668,6 +667,20 @@ private fun ResultCard(result: SniffOutcome) {
                                     color = Color.White,
                                     modifier = Modifier.weight(1f)
                                 )
+                                Spacer(Modifier.width(8.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .border(1.dp, SuccessGreen.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                                        .clickable { copyText(account, "Akun ${index + 1} disalin") }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = "SALIN",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = SuccessGreen
+                                    )
+                                }
                             }
                             if (index != result.accounts.size - 1) {
                                 Spacer(Modifier.height(6.dp))
@@ -693,7 +706,7 @@ private fun ResultCard(result: SniffOutcome) {
             }
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "Ketuk satu baris untuk menyalin akun itu saja.",
+                text = "Ketuk tombol SALIN untuk menyalin satu akun (termasuk Bug SNI/Payload/Proxy).",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

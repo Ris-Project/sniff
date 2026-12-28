@@ -83,9 +83,31 @@ function docStem(name) {
 }
 
 /**
- * Pesan akun menyatu — SEMUA akun hasil sniff (vmess://, ssh user:pass@host:port,
- * dll) dalam satu blok tanpa dekorasi, jadi sekali long-press "Copy" di Telegram
- * langsung tersalin semua. Terlalu panjang untuk pesan → dikirim sebagai file .txt.
+ * Tombol SALIN AKUN (inline keyboard, tipe copy_text): ketuk → teks akun
+ * langsung tersimpan di clipboard, tanpa seleksi manual. Satu tombol per akun
+ * (batas teks copy_text Telegram 256 karakter, maks 8 tombol biar ringkas).
+ */
+function accountButtons(accounts) {
+  const rows = [];
+  accounts.slice(0, 8).forEach((account, index) => {
+    if (account.length > 256) return;
+    const firstLine = account.split('\n')[0];
+    const scheme = firstLine.includes('://')
+      ? firstLine.slice(0, firstLine.indexOf('://')).toUpperCase()
+      : 'SSH';
+    rows.push([{
+      text: `\ud83d\udccb SALIN ${scheme} ${index + 1}`,
+      copy_text: { text: account },
+    }]);
+  });
+  return rows.length > 0 ? { inline_keyboard: rows } : null;
+}
+
+/**
+ * Pesan akun menyatu — SEMUA akun hasil sniff (link vless/vmess/trojan utuh,
+ * ssh host:port@user:pass + Bug SNI/Payload/Proxy/NS) dalam satu blok polos,
+ * plus tombol SALIN AKUN per akun. Sekali long-press "Copy" di Telegram juga
+ * langsung tersalin semua. Terlalu panjang untuk pesan → dikirim sebagai .txt.
  */
 export function buildAccountsMessage(result) {
   const accounts = Array.isArray(result.accounts)
@@ -93,15 +115,20 @@ export function buildAccountsMessage(result) {
     : [];
   if (accounts.length === 0) return null;
   const body = accounts.join('\n');
+  const buttons = accountButtons(accounts);
   if (body.length <= 3400) {
+    const footer = buttons
+      ? '<b>Ketuk tombol di bawah untuk menyalin:</b>\n'
+      : '<i>Tahan pesan lalu pilih Salin untuk menyalin semua akun.</i>\n';
     const html = `\ud83d\udd17 <b>AKUN SIAP SALIN (${accounts.length})</b>\n` +
-      `<b>Salin semua sekaligus:</b>\n<pre>${escapeHtml(body)}</pre>`;
-    return { html, docText: null, docName: null };
+      `${footer}<pre>${escapeHtml(body)}</pre>`;
+    return { html, docText: null, docName: null, buttons };
   }
   return {
     html: null,
     docText: body,
     docName: `akun-${docStem(result.fileName)}.txt`,
+    buttons,
   };
 }
 

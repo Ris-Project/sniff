@@ -284,8 +284,22 @@ object SniffEngine {
             )
         }
         val summary = mutableListOf<Pair<String, String>>()
+        // Baris `key: value` lain di teks (ssh_host: ..., payload: ..., proxy: ...)
+        // masuk duluan supaya akun SSH + detailnya ikut terkumpul di blok AKUN.
+        val seenKeys = mutableSetOf<String>()
+        var kvCount = 0
+        for (match in KEY_VALUE_LINE.findAll(fullText)) {
+            if (kvCount >= 60) break
+            val key = match.groupValues[1].trim().lowercase().split(" ").joinToString("_")
+            val value = match.groupValues[2].trim()
+            if (value.isEmpty() || value.startsWith("//") || !seenKeys.add(key)) continue
+            summary.add(key to value.take(400))
+            kvCount += 1
+        }
         parsed.firstOrNull()?.forEach { (key, value) ->
-            if (key != "link") summary.add(key to value.take(300))
+            if (key != "link" && seenKeys.add(key.lowercase())) {
+                summary.add(key to value.take(300))
+            }
         }
         if (links.size > 1) summary.add("jumlah link" to links.size.toString())
 

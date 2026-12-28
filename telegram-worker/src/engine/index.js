@@ -330,10 +330,26 @@ function linkOutcome(links, fullText, fileName, sizeBytes) {
     return doc;
   });
   const summary = [];
+  const seenKeys = new Set();
+  // Baris `key: value` lain di teks (ssh_host: ..., payload: ..., proxy: ...)
+  // masuk duluan supaya akun SSH + detailnya ikut terkumpul di blok AKUN.
+  let kvCount = 0;
+  for (const match of fullText.matchAll(KEY_VALUE_LINE)) {
+    if (kvCount >= 60) break;
+    const key = match[1].trim().toLowerCase().split(" ").join("_");
+    const value = match[2].trim();
+    if (!value || value.startsWith("//") || seenKeys.has(key)) continue;
+    summary.push([key, value.slice(0, 400)]);
+    seenKeys.add(key);
+    kvCount += 1;
+  }
   const first = parsed[0];
   if (first !== undefined) {
     for (const [key, value] of Object.entries(first)) {
-      if (key !== "link") summary.push([key, value.slice(0, 300)]);
+      if (key !== "link" && !seenKeys.has(key.toLowerCase())) {
+        summary.push([key, value.slice(0, 300)]);
+        seenKeys.add(key.toLowerCase());
+      }
     }
   }
   if (links.length > 1) summary.push(["jumlah link", String(links.length)]);

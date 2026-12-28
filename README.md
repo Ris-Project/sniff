@@ -1,29 +1,39 @@
 # Sniff Config
 
-APK Android untuk membuka paksa file config tunnel terkunci, langsung dari HP, tanpa membuka aplikasi tunnel-nya. v2.5.0: **semua akun hasil sniff (vmess, ssh, dll) menyatu jadi satu blok siap salin — di APK dan di bot Telegram**, hasil Dark Tunnel bongkar lengkap 3 lapis, error per format tidak salah tunjuk, file rusak mojibake diperbaiki otomatis.
+APK Android untuk membuka paksa file config tunnel terkunci, langsung dari HP, tanpa membuka aplikasi tunnel-nya. v2.6.0: **format akun gaya aplikasi tunnel (SSH `host:port@user:pass` + Bug SNI/Payload/Proxy/NS slowdns), link vless/vmess/trojan utuh, tombol SALIN AKUN di bot & APK**, logo baru, hasil Dark Tunnel bongkar lengkap 3 lapis, error per format tidak salah tunjuk, file rusak mojibake diperbaiki otomatis.
 
-## Akun menyatu siap salin (v2.5.0)
+## Akun menyatu siap salin (v2.6.0)
 
 Setiap hasil sniff kini dibekali daftar **AKUN** yang sudah digabung dari semua sumber
-di dalam config — satu baris = satu akun, tanpa dekorasi, gampang disalin sekaligus:
+di dalam config, dengan format persis seperti yang dipakai aplikasi tunnel:
 
-- **Link tunnel mentah** dari mana pun: `vmess://`, `vless://`, `trojan://`, `ss://`,
-  `ssr://`, `ssh://`, `hysteria2://`, `tuic://`, dst.
-- **Link `ssh://` dipecah dua**: link asli + bentuk polos `user:pass@host:port`
-  (langsung bisa ditempel ke field akun aplikasi tunnel).
+```
+vless://ab3ecb9c-c23f-4b47-8bc7-51493f42b6d9@support.zoom.us:443?encryption=none&type=ws&host=support.zoom.us.testing.priasawit.web.id&headerType=none&path=%2Fvless&security=tls&sni=support.zoom.us.testing.priasawit.web.id#XL CONFRINCE
+freeserver.nevpn.my.id:80@newbie:Store26
+Bug SNI: freeserver.nevpn.my.id
+Payload: HEAD / HTTP/1.1[crlf]Host: io.ruangguru.com[crlf][crlf]PATCH / HTTP/1.1[crlf]Host: [host][crlf]Upgrade: websocket[crlf][crlf][split]HTTP/ 1[crlf][crlf]
+Proxy: 104.18.17.214:443
+```
+
+- **Link tunnel utuh** dari mana pun: `vmess://`, `vless://`, `trojan://`, `ss://`,
+  `ssr://`, `ssh://`, `hysteria2://`, `tuic://`, dst. — query, SNI, dan nama
+  (`#Nama`) tidak diubah sedikit pun.
+- **Akun SSH gaya `host:port@user:pass`** — langsung bisa ditempel ke field akun
+  HTTP Custom / HTTP Injector.
+- **Baris detail menyatu di bawah akunnya**: `Bug SNI:` (bug/sni), `Payload:`,
+  `Proxy:`, dan `NS:` (nameserver slowdns) — masing-masing hanya muncul jika ada.
 - **Pasangan field akun** digabung otomatis: `Username [a1]` + `Password [a1]` +
-  `Host [a1]` + `Port [a1]` (HTTP Custom), `ssh.user`/`ssh_user` (EHI, Dark Tunnel),
-  jadi `user:pass@host:port`.
+  `Host [a1]` + `Port [a1]` (HTTP Custom), `ssh.user`/`ssh_user` (EHI, Dark Tunnel).
 - **vmess JSON dibangun ulang** jadi link `vmess://base64` yang bisa langsung diimport
   (config .dark/.bpf/.v2box yang menyimpan v2ray sebagai JSON).
 
-Di **APK**: panel `AKUN SIAP SALIN` di kartu hasil — ketuk satu baris untuk menyalin
-satu akun, tombol **SALIN SEMUA AKUN** untuk menyalin semuanya sekaligus, tombol
-**BAGIKAN AKUN** untuk share teks akun polos. Hasil share/bagikan juga menyertakan
-blok AKUN. Di **bot Telegram**: setelah kartu hasil, bot mengirim pesan terpisah
-`🔗 AKUN SIAP SALIN (N)` berisi semua akun dalam satu blok `<pre>` — sekali
-long-press "Copy" langsung tersalin semua; kalau terlalu panjang, dikirim sebagai
-file `.txt`.
+Di **APK**: panel `AKUN SIAP SALIN` di kartu hasil — tombol **SALIN** di setiap baris
+akun (ikut menyimpan Bug SNI/Payload/Proxy), tombol **SALIN SEMUA AKUN** untuk
+menyalin semuanya sekaligus, tombol **BAGIKAN AKUN** untuk share teks akun polos.
+Di **bot Telegram**: pesan terpisah `🔗 AKUN SIAP SALIN (N)` berisi semua akun dalam
+satu blok `<pre>` + **tombol 📋 SALIN VLESS/SSH/... per akun** (copy_text — sekali
+ketuk langsung masuk clipboard); kalau terlalu panjang, dikirim sebagai file `.txt`.
+Logo aplikasi juga sudah diganti.
 
 **Format yang didukung:**
 
@@ -113,7 +123,7 @@ Hasil yang terbuka paksa ditandai badge `⚠ TERKUNCI → TERBUKA` di kartu hasi
 ## Build otomatis
 
 Push ke `main` memicu GitHub Actions: unit test sniffer dijalankan dulu, lalu APK release
-ditandatangani dan diterbitkan di halaman **Releases** (`v2.5.0-build.N`). Perubahan di
+ditandatangani dan diterbitkan di halaman **Releases** (`v2.6.0-build.N`). Perubahan di
 `telegram-worker/` otomatis di-deploy ke Cloudflare Workers + setWebhook ulang
 (`deploy-worker.yml`).
 

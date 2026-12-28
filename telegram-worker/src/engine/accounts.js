@@ -1,11 +1,19 @@
 /**
- * Kumpulkan SEMUA akun tunnel dari satu hasil sniff menjadi satu daftar baris
- * polos — satu baris = satu akun siap salin/tempel ke aplikasi tunnel
- * (vmess://..., vless://..., ssh user:pass@host:port, dst).
+ * Kumpulkan SEMUA akun tunnel dari satu hasil sniff menjadi satu daftar entri
+ * polos — satu entri = satu akun siap salin/tempel ke aplikasi tunnel, plus
+ * baris detail config yang menyatu di bawah akunnya supaya mudah dipahami.
+ *
+ * Format (mengikuti kebiasaan aplikasi tunnel Indonesia):
+ *   - link : vless://uuid@host:443?...#Nama  (persis seperti aslinya)
+ *   - ssh  : host:port@user:pass
+ *            Bug SNI: host-bug    (jika ada)
+ *            Payload: GET / HTTP/1.1[crlf]...  (jika ada)
+ *            Proxy: 1.2.3.4:443   (jika ada)
+ *            NS: ns.slowdns       (jika ada — slowdns)
  *
  * Sumber akun (semuanya dipakai, urutan muncul dipertahankan, duplikat dibuang):
- *  1. Link tunnel mentah di mana pun (summary, keyInfo, prettyJson)
- *  2. Link ssh:// dipecah juga jadi baris polos `user:pass@host:port`
+ *  1. Link tunnel mentah di mana pun (summary, keyInfo, plainText, prettyJson)
+ *  2. Link ssh:// dipecah juga jadi `host:port@user:pass`
  *  3. Pasangan field akun dari summary (Username [id], ssh.user, ssh_user, ...)
  *  4. vmess:// dibangun ulang dari objek JSON (config .dark/.bpf/.v2box)
  *
@@ -18,20 +26,41 @@ const LINK_RE =
 
 const USER_KEYS = new Set(["user", "username", "email", "login", "account"]);
 const PASS_KEYS = new Set(["pass", "password", "pwd"]);
-const HOST_KEYS = new Set(["host", "address", "server", "add", "hostname", "ip", "bug", "proxy"]);
+const HOST_KEYS = new Set(["host", "address", "server", "add", "hostname", "ip", "bug"]);
+const HOST_FALLBACK_KEYS = new Set(["proxy"]);
 const PORT_KEYS = new Set(["port"]);
 const FIELD_PREFIXES = ["ssh_", "vless_", "vmess_", "v2ray_", "v2_", "proxy_", "server_"];
+
+/** Nama field → jenis detail tambahan yang ditampilkan di bawah akun. */
+const EXTRA_KEYS = new Map([
+  ["payload", "payload"],
+  ["proxy", "proxy"],
+  ["sni", "sni"],
+  ["bug", "sni"],
+  ["bug_sni", "sni"],
+  ["snibug", "sni"],
+  ["ns", "ns"],
+  ["nameserver", "ns"],
+  ["dns", "ns"],
+  ["dns_server", "ns"],
+  ["public_dns", "ns"],
+  ["slowdns_ns", "ns"],
+  ["dns_ns", "ns"],
+]);
+const EXTRA_ORDER = ["sni", "payload", "proxy", "ns"];
+const EXTRA_LABELS = { sni: "Bug SNI", payload: "Payload", proxy: "Proxy", ns: "NS" };
 
 const BRACKET_KEY = /^(.*?)\s*\[([^\]]*)\]$/;
 const HOST_PORT_LINE = /^(\[[^\]]+\]|[^:\s]+):(\d{1,5})$/;
 
 const MAX_ACCOUNTS = 50;
-const MAX_LINE = 1000;
+const MAX_LINE = 1500;
+const MAX_VALUE = 400;
 
 /**
  * @param {{ok:boolean, summary?:Array<[string,string]>, keyInfo:(string|null),
- *          prettyJson:(string|null)}} outcome hasil sniff
- * @returns {string[]} daftar akun (bisa kosong)
+ *          plainText:(string|null), prettyJson:(string|null)}} outcome hasil sniff
+ * @returns {string[]} daftar entri akun (bisa kosong; satu entri bisa multi-baris)
  */
 export function extractAccounts(outcome) {
   if (!outcome || outcome.ok !== true) return [];
@@ -46,7 +75,7 @@ export function extractAccounts(outcome) {
     }
   };
 
-  // 1 + 2. Link mentah di mana pun; ssh:// juga dipecah jadi baris polos.
+  // 1 + 2. Link mentah di mana pun; ssh:// juga dipecah jadi host:port@user:pass.
   const texts = [];
   for (const [, value] of outcome.summary || []) texts.push(String(value));
   if (outcome.keyInfo) texts.push(String(outcome.keyInfo));
@@ -64,8 +93,9 @@ export function extractAccounts(outcome) {
     }
   }
 
-  // 3. Pasangan field akun dari baris summary.
-  for (const line of summarizeAccounts(outcome.summary || [])) push(line);
+  // 3. Pasangan field akun dari baris summary (+ Bug SNI/Payload/Proxy/NS).
+  const jsonExtras = outcome.prettyJson ? extrasFromJson(outcome.prettyJson) : {};
+  for (const entry of summarizeAccounts(outcome.summary || [], jsonExtras)) push(entry);
 
   // 4. vmess:// dibangun ulang dari objek JSON.
   if (outcome.prettyJson) {
@@ -82,7 +112,7 @@ export function extractAccounts(outcome) {
 }
 
 /**
- * ssh://user:pass@host:port → user:pass@host:port (tanpa scheme, tanpa
+ * ssh://user:pass@host:port → host:port@user:pass (tanpa scheme, tanpa
  * query/fragment) supaya bisa ditempel langsung ke field akun aplikasi tunnel.
  */
 export function bareFromSshLink(link) {
@@ -94,11 +124,16 @@ export function bareFromSshLink(link) {
   const cut = hostPart.search(/[?#]/);
   if (cut !== -1) hostPart = hostPart.slice(0, cut);
   if (!creds || !hostPart) return null;
-  return `${creds}@${hostPart}`.slice(0, MAX_LINE);
+  const colon = creds.indexOf(":");
+  const user = colon === -1 ? creds : creds.slice(0, colon);
+  const pass = colon === -1 ? "" : creds.slice(colon + 1);
+  if (!user) return null;
+  const cred = pass !== "" ? `${user}:${pass}` : user;
+  return `${hostPart}@${cred}`.slice(0, MAX_LINE);
 }
 
-/** user → "user", password → "pass", ssh_host → "host", dst.; null jika bukan field akun. */
-export function fieldOf(name) {
+/** Burinkkan nama field: lowercase + lepas prefiks (ssh_, vless_, ...). */
+export function normalizeField(name) {
   let f = String(name).trim().toLowerCase();
   for (const prefix of FIELD_PREFIXES) {
     if (f.startsWith(prefix)) {
@@ -106,11 +141,61 @@ export function fieldOf(name) {
       break;
     }
   }
+  return f;
+}
+
+/** user → "user", ssh_host → "host", proxy → "proxyhost", dst.; null jika bukan field akun. */
+export function fieldOf(name) {
+  const f = normalizeField(name);
   if (USER_KEYS.has(f)) return "user";
   if (PASS_KEYS.has(f)) return "pass";
   if (HOST_KEYS.has(f)) return "host";
+  if (HOST_FALLBACK_KEYS.has(f)) return "proxyhost";
   if (PORT_KEYS.has(f)) return "port";
   return null;
+}
+
+/** payload → "payload", sni/bug → "sni", nameserver/dns → "ns" (slowdns), dst. */
+export function extraOf(name) {
+  return EXTRA_KEYS.get(normalizeField(name)) || null;
+}
+
+function newGroup() {
+  return { user: null, pass: null, host: null, hostProxy: null, port: null, extras: {} };
+}
+
+/** Detail tambahan dari JSON penuh (fallback untuk field yang difilter dari summary). */
+export function extrasFromJson(jsonText) {
+  let root = null;
+  try {
+    root = JSON.parse(String(jsonText));
+  } catch {
+    return {};
+  }
+  const extras = {};
+  const visit = (node) => {
+    if (node === null || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      for (const child of node) visit(child);
+      return;
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (value !== null && typeof value === "object") {
+        visit(value);
+        continue;
+      }
+      const extra = extraOf(key);
+      if (extra && extras[extra] === undefined) {
+        if (typeof value === "string" && value.trim() !== "") {
+          extras[extra] = value.trim().slice(0, MAX_VALUE);
+        } else if (typeof value === "number") {
+          extras[extra] = String(value);
+        }
+      }
+    }
+  };
+  visit(root);
+  return extras;
 }
 
 /**
@@ -118,9 +203,11 @@ export function fieldOf(name) {
  *   "Username [a1]"  → grup a1 (HTTP Custom modern)
  *   "ssh.user"       → grup ssh (JSON nested, dipisah titik)
  *   "ssh_user"       → grup ""  (JSON datar)
- * Grup dengan user+host (opsional pass/port) → `user:pass@host:port`.
+ * Grup dengan user+host (opsional pass/port) → `host:port@user:pass` + baris
+ * detail (Bug SNI/Payload/Proxy/NS) dari grup itu, dengan fallback ke detail
+ * yang ditemukan di JSON penuh.
  */
-export function summarizeAccounts(summary) {
+export function summarizeAccounts(summary, jsonExtras = {}) {
   const groups = new Map();
   for (const [rawKey, rawValue] of summary) {
     const key = String(rawKey).trim();
@@ -140,31 +227,51 @@ export function summarizeAccounts(summary) {
         base = base.slice(dot + 1);
       }
     }
-    const field = fieldOf(base);
-    if (field === null) continue;
     const gk = group.toLowerCase();
-    const g = groups.get(gk) || { user: null, pass: null, host: null, port: null };
-    if (g[field] === null) g[field] = value.slice(0, 400);
+    const g = groups.get(gk) || newGroup();
+    const field = fieldOf(base);
+    if (field === "user" && g.user === null) g.user = value.slice(0, MAX_VALUE);
+    else if (field === "pass" && g.pass === null) g.pass = value.slice(0, MAX_VALUE);
+    else if (field === "host" && g.host === null) g.host = value.slice(0, MAX_VALUE);
+    else if (field === "proxyhost" && g.hostProxy === null) g.hostProxy = value.slice(0, MAX_VALUE);
+    else if (field === "port" && g.port === null) g.port = value.slice(0, MAX_VALUE);
+    const extra = extraOf(base);
+    if (extra && g.extras[extra] === undefined) g.extras[extra] = value.slice(0, MAX_VALUE);
     groups.set(gk, g);
   }
 
   const out = [];
   for (const g of groups.values()) {
-    const user = g.user;
-    if (!user || !g.host) continue;
-    let host = g.host;
-    let port = g.port;
-    if (!port) {
-      const m = HOST_PORT_LINE.exec(host);
-      if (m) {
-        host = m[1];
-        port = m[2];
+    const entryLines = [];
+    let builtAccount = false;
+    const host = g.host || g.hostProxy;
+    if (g.user && host) {
+      let h = host;
+      let port = g.port;
+      if (!port) {
+        const m = HOST_PORT_LINE.exec(h);
+        if (m) {
+          h = m[1];
+          port = m[2];
+        }
+      }
+      h = h.replace(/^\[/, "").replace(/\]$/, "");
+      if (h) {
+        const cred = g.pass ? `${g.user}:${g.pass}` : g.user;
+        entryLines.push(`${h}${port ? `:${port}` : ""}@${cred}`);
+        builtAccount = true;
       }
     }
-    host = host.replace(/^\[/, "").replace(/\]$/, "");
-    if (!host) continue;
-    const cred = g.pass ? `${user}:${g.pass}` : user;
-    out.push(`${cred}@${host}${port ? `:${port}` : ""}`);
+    const extras = { ...jsonExtras, ...g.extras };
+    for (const type of EXTRA_ORDER) {
+      if (extras[type]) entryLines.push(`${EXTRA_LABELS[type]}: ${extras[type]}`);
+    }
+    // Entri detail-only (tanpa baris akun) hanya untuk grup yang sama sekali
+    // tidak punya field akun/host — mis. config payload/proxy polos. Grup yang
+    // punya host/port tapi tanpa user adalah field link (detailnya sudah
+    // melekat di link), bukan akun — jangan tampilkan "Bug SNI" liar.
+    if (!builtAccount && (g.user || g.pass || g.host || g.port)) continue;
+    if (entryLines.length > 0) out.push(entryLines.join("\n"));
   }
   return out;
 }

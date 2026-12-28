@@ -139,6 +139,13 @@ async function sendMessage(env, chatId, html, opts = {}, attempt = 0) {
       delete rest.reply_to_message_id;
       return sendMessage(env, chatId, html, rest, attempt + 1);
     }
+    // Keyboard inline ditolak (klien lama / tombol copy_text tak didukung) →
+    // kirim ulang tanpa tombol; blok <pre> tetap bisa disalin long-press.
+    if (attempt < 2 && opts.reply_markup && /button|keyboard|copy|query/i.test(desc)) {
+      const rest = { ...opts };
+      delete rest.reply_markup;
+      return sendMessage(env, chatId, html, rest, attempt + 1);
+    }
     // Fallback: kalau HTML ditolak (mis. tag rusak), kirim versi teks polos
     // supaya hasil sniff TETAP sampai ke user.
     if (attempt < 2 && /parse|entity|unsupported|tag/i.test(desc)) {
@@ -393,11 +400,14 @@ async function replyResult(env, msg, result, isErrorCard = false) {
   if (result.ok) {
     const { cardHtml, jsonHtml, jsonDoc } = buildResultMessages(result);
     await sendMessage(env, chatId, cardHtml, { reply_to_message_id: replyTo });
-    // Akun menyatu: semua akun (vmess, ssh, dll) dalam SATU pesan polos agar
-    // gampang disalin sekaligus. Terlalu panjang → dikirim sebagai .txt.
+    // Akun menyatu: semua akun (link utuh, ssh host:port@user:pass + detail)
+    // dalam SATU pesan polos + tombol SALIN AKUN (copy_text) per akun.
+    // Terlalu panjang → dikirim sebagai .txt.
     const accounts = buildAccountsMessage(result);
     if (accounts && accounts.html) {
-      await sendMessage(env, chatId, accounts.html);
+      const opts = {};
+      if (accounts.buttons) opts.reply_markup = accounts.buttons;
+      await sendMessage(env, chatId, accounts.html, opts);
     } else if (accounts && accounts.docText) {
       await sendAccountsDocument(env, chatId, accounts.docName, accounts.docText, replyTo);
     }

@@ -8,12 +8,20 @@ import java.util.Base64
 
 /**
  * Mengumpulkan SEMUA akun tunnel dari satu hasil sniff menjadi satu daftar
- * baris polos — satu baris = satu akun siap salin/tempel ke aplikasi tunnel
- * (vmess://..., vless://..., ssh user:pass@host:port, dst).
+ * entri polos — satu entri = satu akun siap salin/tempel ke aplikasi tunnel,
+ * plus baris detail config yang menyatu di bawah akunnya supaya mudah dipahami.
+ *
+ * Format (mengikuti kebiasaan aplikasi tunnel Indonesia):
+ *   - link : vless://uuid@host:443?...#Nama  (persis seperti aslinya)
+ *   - ssh  : host:port@user:pass
+ *            Bug SNI: host-bug    (jika ada)
+ *            Payload: GET / HTTP/1.1[crlf]...  (jika ada)
+ *            Proxy: 1.2.3.4:443   (jika ada)
+ *            NS: ns.slowdns       (jika ada — slowdns)
  *
  * Sumber akun (urutan muncul dipertahankan, duplikat dibuang):
  *  1. Link tunnel mentah di mana pun (summary, plainText, prettyJson)
- *  2. Link ssh:// dipecah juga jadi baris polos `user:pass@host:port`
+ *  2. Link ssh:// dipecah juga jadi `host:port@user:pass`
  *  3. Pasangan field akun dari summary (Username [id], ssh.user, ssh_user, ...)
  *  4. vmess:// dibangun ulang dari objek JSON (config .dark/.bpf/.v2box)
  *
@@ -30,14 +38,40 @@ object AccountExtractor {
 
     private val USER_KEYS = setOf("user", "username", "email", "login", "account")
     private val PASS_KEYS = setOf("pass", "password", "pwd")
-    private val HOST_KEYS = setOf("host", "address", "server", "add", "hostname", "ip", "bug", "proxy")
+    private val HOST_KEYS = setOf("host", "address", "server", "add", "hostname", "ip", "bug")
+    private val HOST_FALLBACK_KEYS = setOf("proxy")
     private val PORT_KEYS = setOf("port")
     private val FIELD_PREFIXES = listOf("ssh_", "vless_", "vmess_", "v2ray_", "v2_", "proxy_", "server_")
 
-    private const val MAX_ACCOUNTS = 50
-    private const val MAX_LINE = 1000
+    /** Nama field → jenis detail tambahan yang ditampilkan di bawah akun. */
+    private val EXTRA_KEYS = mapOf(
+        "payload" to "payload",
+        "proxy" to "proxy",
+        "sni" to "sni",
+        "bug" to "sni",
+        "bug_sni" to "sni",
+        "snibug" to "sni",
+        "ns" to "ns",
+        "nameserver" to "ns",
+        "dns" to "ns",
+        "dns_server" to "ns",
+        "public_dns" to "ns",
+        "slowdns_ns" to "ns",
+        "dns_ns" to "ns"
+    )
+    private val EXTRA_ORDER = listOf("sni", "payload", "proxy", "ns")
+    private val EXTRA_LABELS = mapOf(
+        "sni" to "Bug SNI",
+        "payload" to "Payload",
+        "proxy" to "Proxy",
+        "ns" to "NS"
+    )
 
-    /** Semua baris akun siap salin untuk [result]; kosong bila tidak ada akun. */
+    private const val MAX_ACCOUNTS = 50
+    private const val MAX_LINE = 1500
+    private const val MAX_VALUE = 400
+
+    /** Semua entri akun siap salin untuk [result]; kosong bila tidak ada akun. */
     fun extract(result: SniffOutcome): List<String> {
         if (!result.ok) return emptyList()
         val seen = linkedSetOf<String>()
@@ -48,7 +82,7 @@ object AccountExtractor {
             if (seen.add(t)) accounts.add(t)
         }
 
-        // 1 + 2. Link mentah di mana pun; ssh:// juga dipecah jadi baris polos.
+        // 1 + 2. Link mentah di mana pun; ssh:// juga dipecah jadi host:port@user:pass.
         val texts = buildList {
             result.summary.forEach { add(it.second) }
             result.keyInfo?.let { add(it) }
@@ -66,8 +100,9 @@ object AccountExtractor {
             }
         }
 
-        // 3. Pasangan field akun dari baris summary.
-        summarizeAccounts(result.summary).forEach { push(it) }
+        // 3. Pasangan field akun dari baris summary (+ Bug SNI/Payload/Proxy/NS).
+        val jsonExtras = result.prettyJson?.let { extrasFromJson(it) } ?: emptyMap()
+        summarizeAccounts(result.summary, jsonExtras).forEach { push(it) }
 
         // 4. vmess:// dibangun ulang dari objek JSON.
         result.prettyJson?.let { json ->
@@ -79,7 +114,7 @@ object AccountExtractor {
     }
 
     /**
-     * ssh://user:pass@host:port → user:pass@host:port (tanpa scheme, tanpa
+     * ssh://user:pass@host:port → host:port@user:pass (tanpa scheme, tanpa
      * query/fragment) supaya bisa ditempel langsung ke field akun aplikasi.
      */
     internal fun bareFromSshLink(link: String): String? {
@@ -92,11 +127,16 @@ object AccountExtractor {
         val cut = hostPart.indexOfAny(charArrayOf('?', '#'))
         if (cut >= 0) hostPart = hostPart.substring(0, cut)
         if (creds.isEmpty() || hostPart.isEmpty()) return null
-        return "$creds@$hostPart".take(MAX_LINE)
+        val colon = creds.indexOf(':')
+        val user = if (colon == -1) creds else creds.substring(0, colon)
+        val pass = if (colon == -1) "" else creds.substring(colon + 1)
+        if (user.isEmpty()) return null
+        val cred = if (pass.isNotEmpty()) "$user:$pass" else user
+        return "$hostPart@$cred".take(MAX_LINE)
     }
 
-    /** user → "user", password → "pass", ssh_host → "host"; null bila bukan field akun. */
-    internal fun fieldOf(name: String): String? {
+    /** Burinkkan nama field: lowercase + lepas prefiks (ssh_, vless_, ...). */
+    internal fun normalizeField(name: String): String {
         var f = name.trim().lowercase()
         for (prefix in FIELD_PREFIXES) {
             if (f.startsWith(prefix)) {
@@ -104,31 +144,79 @@ object AccountExtractor {
                 break
             }
         }
+        return f
+    }
+
+    /** user → "user", ssh_host → "host", proxy → "proxyhost", dst.; null jika bukan field akun. */
+    internal fun fieldOf(name: String): String? {
+        val f = normalizeField(name)
         return when (f) {
             in USER_KEYS -> "user"
             in PASS_KEYS -> "pass"
             in HOST_KEYS -> "host"
+            in HOST_FALLBACK_KEYS -> "proxyhost"
             in PORT_KEYS -> "port"
             else -> null
         }
     }
 
-    private data class AccountFields(
-        var user: String? = null,
-        var pass: String? = null,
-        var host: String? = null,
+    /** payload → "payload", sni/bug → "sni", nameserver/dns → "ns" (slowdns), dst. */
+    internal fun extraOf(name: String): String? = EXTRA_KEYS[normalizeField(name)]
+
+    private class AccountGroup {
+        var user: String? = null
+        var pass: String? = null
+        var host: String? = null
+        var hostProxy: String? = null
         var port: String? = null
-    )
+        val extras = LinkedHashMap<String, String>()
+    }
+
+    /** Detail tambahan dari JSON penuh (fallback untuk field yang difilter dari summary). */
+    internal fun extrasFromJson(json: String): Map<String, String> {
+        val root = runCatching { JsonParser.parseString(json) }.getOrNull() ?: return emptyMap()
+        val extras = LinkedHashMap<String, String>()
+        fun visit(element: JsonElement) {
+            if (element.isJsonObject) {
+                for ((key, child) in element.asJsonObject.entrySet()) {
+                    if (child.isJsonObject || child.isJsonArray) {
+                        visit(child)
+                        continue
+                    }
+                    if (child.isJsonPrimitive) {
+                        val extra = extraOf(key)
+                        if (extra != null && !extras.containsKey(extra)) {
+                            try {
+                                val v = child.asJsonPrimitive.asString.trim()
+                                if (v.isNotEmpty()) extras[extra] = v.take(MAX_VALUE)
+                            } catch (_: Exception) {
+                                // primitive aneh — lewati
+                            }
+                        }
+                    }
+                }
+            } else if (element.isJsonArray) {
+                for (child in element.asJsonArray) visit(child)
+            }
+        }
+        visit(root)
+        return extras
+    }
 
     /**
      * Pasangkan baris summary jadi akun. Tiga gaya kunci didukung:
      *   "Username [a1]"  → grup a1 (HTTP Custom modern)
      *   "ssh.user"       → grup ssh (JSON nested, dipisah titik)
      *   "ssh_user"       → grup ""  (JSON datar)
-     * Grup dengan user+host (opsional pass/port) → `user:pass@host:port`.
+     * Grup dengan user+host (opsional pass/port) → `host:port@user:pass` + baris
+     * detail (Bug SNI/Payload/Proxy/NS) dari grup itu, dengan fallback ke detail
+     * yang ditemukan di JSON penuh.
      */
-    internal fun summarizeAccounts(summary: List<Pair<String, String>>): List<String> {
-        val groups = LinkedHashMap<String, AccountFields>()
+    internal fun summarizeAccounts(
+        summary: List<Pair<String, String>>,
+        jsonExtras: Map<String, String> = emptyMap()
+    ): List<String> {
+        val groups = LinkedHashMap<String, AccountGroup>()
         for ((rawKey, rawValue) in summary) {
             val key = rawKey.trim()
             val value = rawValue.trim()
@@ -147,32 +235,51 @@ object AccountExtractor {
                     base = base.substring(dot + 1)
                 }
             }
-            val field = fieldOf(base) ?: continue
-            val g = groups.getOrPut(group.lowercase()) { AccountFields() }
-            when (field) {
-                "user" -> if (g.user == null) g.user = value.take(400)
-                "pass" -> if (g.pass == null) g.pass = value.take(400)
-                "host" -> if (g.host == null) g.host = value.take(400)
-                "port" -> if (g.port == null) g.port = value.take(400)
+            val g = groups.getOrPut(group.lowercase()) { AccountGroup() }
+            when (fieldOf(base)) {
+                "user" -> if (g.user == null) g.user = value.take(MAX_VALUE)
+                "pass" -> if (g.pass == null) g.pass = value.take(MAX_VALUE)
+                "host" -> if (g.host == null) g.host = value.take(MAX_VALUE)
+                "proxyhost" -> if (g.hostProxy == null) g.hostProxy = value.take(MAX_VALUE)
+                "port" -> if (g.port == null) g.port = value.take(MAX_VALUE)
             }
+            val extra = extraOf(base)
+            if (extra != null && !g.extras.containsKey(extra)) g.extras[extra] = value.take(MAX_VALUE)
         }
 
         val out = mutableListOf<String>()
         for (g in groups.values) {
-            val user = g.user ?: continue
-            var host = g.host ?: continue
-            var port = g.port
-            if (port == null) {
-                val m = HOST_PORT_LINE.find(host)
-                if (m != null) {
-                    host = m.groupValues[1]
-                    port = m.groupValues[2]
+            val entryLines = mutableListOf<String>()
+            var builtAccount = false
+            val host = g.host ?: g.hostProxy
+            if (g.user != null && host != null) {
+                var h = host
+                var port = g.port
+                if (port == null) {
+                    val m = HOST_PORT_LINE.find(h)
+                    if (m != null) {
+                        h = m.groupValues[1]
+                        port = m.groupValues[2]
+                    }
+                }
+                h = h.removeSurrounding("[", "]")
+                if (h.isNotEmpty()) {
+                    val cred = if (g.pass != null) "${g.user}:${g.pass}" else g.user
+                    entryLines.add("$h" + (if (port != null) ":$port" else "") + "@$cred")
+                    builtAccount = true
                 }
             }
-            host = host.removeSurrounding("[", "]")
-            if (host.isEmpty()) continue
-            val cred = if (g.pass != null) "$user:${g.pass}" else user
-            out.add("$cred@$host" + (if (port != null) ":$port" else ""))
+            val extras = LinkedHashMap(jsonExtras)
+            extras.putAll(g.extras)
+            for (type in EXTRA_ORDER) {
+                extras[type]?.let { entryLines.add("${EXTRA_LABELS[type]}: $it") }
+            }
+            // Entri detail-only (tanpa baris akun) hanya untuk grup yang sama
+            // sekali tidak punya field akun/host — mis. config payload/proxy
+            // polos. Grup yang punya host/port tapi tanpa user adalah field
+            // link (detailnya sudah melekat di link), bukan akun.
+            if (!builtAccount && (g.user != null || g.pass != null || g.host != null || g.port != null)) continue
+            if (entryLines.isNotEmpty()) out.add(entryLines.joinToString("\n"))
         }
         return out
     }
