@@ -67,12 +67,7 @@ jobs:
           if [ -z "$ID" ]; then
             echo "::warning::Gagal membuat KV namespace STORE — deploy lanjut tanpa KV (sesi password & /bc memakai memori)."
             # Buang blok [[kv_namespaces]] supaya deploy TIDAK gagal di placeholder.
-            python3 - <<'PY'
-            import re
-            text = open('wrangler.toml').read()
-            text = re.sub(r'\n*\[\[kv_namespaces\]\]\n(?:(?!\[\[).)*', '\n', text, flags=re.S)
-            open('wrangler.toml', 'w').write(text)
-            PY
+            python3 -c "import re; t=open('wrangler.toml').read(); t=re.sub(r'\n*\[\[kv_namespaces\]\]\n(?:(?!\[\[).)*', '\n', t, flags=re.S); open('wrangler.toml','w').write(t)"
           else
             sed -i "s/REPLACE_KV_ID_STORE/$ID/" wrangler.toml
             echo "KV STORE: $ID"
