@@ -570,20 +570,23 @@ class HttpCustomSniffer {
         protections.filterValues { it.isNotEmpty() }.forEach { (key, value) ->
             summary.add("Proteksi $key" to value.take(120))
         }
-        for ((name, value) in config) {
+        // LENGKAP: semua slot config non-kosong tampil — payload/proxy/ssh
+        // didahulukan, slot lain (v2rayConfig, slowdns, dsb.) menyusul.
+        val interesting = setOf(
+            "payload", "proxy", "sni", "sshField", "ovpnUserAndPass", "name",
+            "version", "dnsResolver", "slowdnsServer", "expiryTime", "notes"
+        )
+        val entries = config.map { (name, value) ->
             val text = when (value) {
                 null -> ""
                 is String -> value
                 else -> gson.toJson(value)
             }
-            if (text.isNotEmpty() && name in setOf(
-                    "payload", "proxy", "sni", "sshField", "ovpnUserAndPass", "name",
-                    "version", "dnsResolver", "slowdnsServer", "expiryTime", "notes"
-                )
-            ) {
-                summary.add(name to text.take(600))
-            }
-        }
+            name to text
+        }.filter { (_, text) -> text.isNotEmpty() }
+        entries.filter { (name, _) -> name in interesting }
+            .plus(entries.filter { (name, _) -> name !in interesting })
+            .forEach { (name, text) -> summary.add(name to text.take(600)) }
         return SniffOutcome(
             ok = true,
             formatName = "HTTP Custom (.hc)",

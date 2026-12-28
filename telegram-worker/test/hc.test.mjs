@@ -24,10 +24,18 @@ import {
 
 const b64 = (s) => Uint8Array.from(Buffer.from(s, "base64"));
 const read = (p) => new Uint8Array(readFileSync(p));
+/** Fixture di-commit di repo (test/fixtures/); /tmp/samples hanya fallback. */
+function readFixture(name) {
+  try {
+    return new Uint8Array(readFileSync(new URL(`./fixtures/${name}`, import.meta.url)));
+  } catch {
+    return new Uint8Array(readFileSync(`/tmp/samples/${name}`));
+  }
+}
 
 describe("HCX4 n19 (container 14)", () => {
   it("decodes synth_n19.hc with the proto_n19.py payload", async () => {
-    const result = await sniff(read("/tmp/samples/synth_n19.hc"), "synth_n19.hc");
+    const result = await sniff(readFixture("synth_n19.hc"), "synth_n19.hc");
     assert.equal(result.ok, true, result.message ?? "must open");
     assert.equal(result.formatName, "HTTP Custom modern (.hc)");
     assert.equal(result.keyInfo, "HCX4 container 14 (n19) — XChaCha20-Poly1305 + HKDF native");
@@ -89,7 +97,7 @@ describe("HCX4 n19 (container 14)", () => {
 
 describe("HC legacy build-810 (a.xy)", () => {
   it("decodes synth_legacy810.hc with the generator's slot values", async () => {
-    const result = await sniff(read("/tmp/samples/synth_legacy810.hc"), "synth_legacy810.hc");
+    const result = await sniff(readFixture("synth_legacy810.hc"), "synth_legacy810.hc");
     assert.equal(result.ok, true, result.message ?? "must open");
     assert.ok(result.formatName.startsWith("HTTP Custom"));
     const rows = Object.fromEntries(result.summary.map(([k, v]) => [k, v]));
@@ -118,7 +126,7 @@ describe("HC legacy build-810 (a.xy)", () => {
 
 describe("HC legacy cfg.content (rst AES)", () => {
   it("decodes synth_legacy_content.hc (payload + area protection)", async () => {
-    const result = await sniff(read("/tmp/samples/synth_legacy_content.hc"), "synth_legacy_content.hc");
+    const result = await sniff(readFixture("synth_legacy_content.hc"), "synth_legacy_content.hc");
     assert.equal(result.ok, true, result.message ?? "must open");
     const rows = Object.fromEntries(result.summary.map(([k, v]) => [k, v]));
     assert.equal(rows["Proteksi area"], "area1");
@@ -146,7 +154,7 @@ describe("HC legacy cfg.content (rst AES)", () => {
 
 describe("HCCFG b7 envelope (n7 HMAC key schedule)", () => {
   it("decodes synth_hccfg_b7.hc with the generator's profile", async () => {
-    const result = await sniff(read("/tmp/samples/synth_hccfg_b7.hc"), "synth_hccfg_b7.hc");
+    const result = await sniff(readFixture("synth_hccfg_b7.hc"), "synth_hccfg_b7.hc");
     assert.equal(result.ok, true, result.message ?? "must open");
     assert.equal(result.formatName, "HTTP Custom modern (.hc)");
     assert.equal(result.keyInfo, "HCCFG v7 (n7) — XChaCha20-Poly1305 + HKDF");
@@ -174,7 +182,7 @@ describe("HCCFG b7 envelope (n7 HMAC key schedule)", () => {
 
 describe("Graceful failures", () => {
   it("user_hc_full.hex (truncated) fails without throwing", async () => {
-    const bytes = read("/tmp/samples/user_hc_full.hex");
+    const bytes = readFixture("user_hc_full.hex");
     const result = await sniff(bytes, "user_hc_full.hex");
     assert.equal(result.ok, false);
     assert.equal(result.formatName, "Tidak dikenali");

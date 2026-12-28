@@ -15,8 +15,8 @@ android {
         applicationId = "com.risproject.sniff"
         minSdk = 26
         targetSdk = 37
-        versionCode = 9
-        versionName = "2.6.0"
+        versionCode = 10
+        versionName = "2.7.0"
     }
 
     buildTypes {

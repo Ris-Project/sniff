@@ -109,7 +109,17 @@ function outcome(fileName, bytes, text, formatLabel, lockNote = null, prebuiltSu
   const trimmed = text.trim();
   let summary;
   if (prebuiltSummary !== null && prebuiltSummary.length > 0) {
-    summary = prebuiltSummary;
+    // LENGKAP: baris section yang sudah jadi didahulukan, lalu baris lain dari
+    // teks terformat (mis. profil HPC1 "host: 1.2.3.4") menyusul tanpa duplikat.
+    summary = prebuiltSummary.slice();
+    const seen = new Set(summary.map(([key]) => key.toLowerCase()));
+    for (const match of trimmed.matchAll(LINE_ONLY_REGEX)) {
+      const key = match[1];
+      if (!seen.has(key.toLowerCase())) {
+        summary.push([key, match[2]]);
+        seen.add(key.toLowerCase());
+      }
+    }
   } else if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
     summary = interestingRows(trimmed);
   } else {

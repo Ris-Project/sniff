@@ -16,6 +16,15 @@ function hasLoneSurrogate(text) {
   return false;
 }
 
+/** Fixture di-commit di repo (test/fixtures/); /tmp/samples hanya fallback. */
+function loadFixture(name, encoding) {
+  try {
+    return readFileSync(new URL(`./fixtures/${name}`, import.meta.url), encoding);
+  } catch {
+    return readFileSync(`/tmp/samples/${name}`, encoding);
+  }
+}
+
 test('sanitizeText: lone surrogate -> U+FFFD, emoji valid utuh, kontrol char dibuang', () => {
   const bad = 'a\uD800b\u0000c\u0007d\ud83d\ude00e\uFFFEf';
   const out = sanitizeText(bad);
@@ -49,7 +58,7 @@ const SAMPLES = [
 
 test('semua sample nyata: outcome bebas lone surrogate (regresi UTF-8 Telegram)', async () => {
   for (const name of SAMPLES) {
-    const bytes = new Uint8Array(readFileSync(`/tmp/samples/${name}`));
+    const bytes = new Uint8Array(loadFixture(name));
     const r = await sniff(bytes, name);
     assert.equal(r.ok, true, `${name} harus tetap terbuka`);
     const strings = [

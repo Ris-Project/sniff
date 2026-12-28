@@ -655,14 +655,20 @@ function buildOutcome(config, bytes, fileName, protections, keyInfo) {
     "payload", "proxy", "sni", "sshField", "ovpnUserAndPass", "name",
     "version", "dnsResolver", "slowdnsServer", "expiryTime", "notes",
   ]);
-  for (const [name, value] of Object.entries(config)) {
-    let text = "";
-    if (value === null || value === undefined) text = "";
-    else if (typeof value === "string") text = value;
-    else text = gsonPretty(value);
-    if (text.length > 0 && interesting.has(name)) {
-      summary.push([name, text.slice(0, 600)]);
-    }
+  // LENGKAP: semua slot config non-kosong tampil — payload/proxy/ssh didahulukan,
+  // slot lain (v2rayConfig, slowdns, dsb.) menyusul. Tidak ada yang dibuang.
+  const textOf = (value) => {
+    if (value === null || value === undefined) return "";
+    if (typeof value === "string") return value;
+    return gsonPretty(value);
+  };
+  const entries = Object.entries(config)
+    .map(([name, value]) => [name, textOf(value)])
+    .filter(([, text]) => text.length > 0);
+  const first = entries.filter(([name]) => interesting.has(name));
+  const rest = entries.filter(([name]) => !interesting.has(name));
+  for (const [name, text] of first.concat(rest)) {
+    summary.push([name, text.slice(0, 600)]);
   }
   return {
     ok: true,

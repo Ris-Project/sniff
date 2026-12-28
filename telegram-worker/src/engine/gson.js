@@ -155,12 +155,17 @@ function flattenJsonString(json) {
   }
 }
 
-/** Port of SniffEngine.interestingRows(json, limit = 200). */
+/**
+ * Port of SniffEngine.interestingRows(json, limit = 200).
+ * LENGKAP: baris menarik (payload/host/user/proxy/...) didahulukan, lalu SEMUA
+ * field lain menyusul — tidak ada lagi yang dibuang dari kartu hasil.
+ */
 export function interestingRows(json, limit = 200) {
   const rows = flattenJsonString(json);
-  return rows
-    .filter(([key, value]) => value.trim().length > 0 && INTERESTING.test(key))
-    .slice(0, limit);
+  const nonEmpty = rows.filter(([key, value]) => value.trim().length > 0);
+  const interesting = nonEmpty.filter(([key]) => INTERESTING.test(key));
+  const rest = nonEmpty.filter(([key]) => !INTERESTING.test(key));
+  return interesting.concat(rest).slice(0, limit);
 }
 
 /** Port of DarkSummary.build — every non-empty leaf with bare key names. */

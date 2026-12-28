@@ -357,14 +357,15 @@ object SniffEngine {
     }
 
     /**
-     * Flattens a JSON document into ordered rows and keeps only the keys that
-     * look interesting (payload, host, port, user, password, ...).
-     * Complete by default: up to 200 rows so nothing is cut off.
+     * Flattens a JSON document into ordered rows. LENGKAP: baris menarik
+     * (payload, host, port, user, password, ...) didahulukan, lalu SEMUA field
+     * lain menyusul — tidak ada yang dibuang dari kartu hasil. Up to 200 rows.
      */
     fun interestingRows(json: String, limit: Int = 200): List<Pair<String, String>> {
-        val rows = flattenJson(json)
-        return rows.filter { (key, value) -> value.isNotBlank() && INTERESTING.containsMatchIn(key) }
-            .let { if (it.size > limit) it.take(limit) else it }
+        val rows = flattenJson(json).filter { (_, value) -> value.isNotBlank() }
+        val interesting = rows.filter { (key, _) -> INTERESTING.containsMatchIn(key) }
+        val rest = rows.filter { (key, _) -> !INTERESTING.containsMatchIn(key) }
+        return (interesting + rest).take(limit)
     }
 
     private fun flattenJson(json: String): List<Pair<String, String>> {

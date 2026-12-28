@@ -1,0 +1,48 @@
+{
+  "type": "SSH",
+  "name": "🌟SSH Movistar Sin Redes",
+  "sshTunnelConfig": {
+    "injectConfig": {
+      "enabled": true
+    }
+  },
+  "encryptedLockedConfig": {
+    "LockedAppConfig": {
+      "VersionCode": "32",
+      "VersionName": "1.0.26",
+      "Message": "<big><big><h6 style=\"text-align:center;\"><font color=\"red\"><small>🌟<big><big></font><font color=\"green\"></font><font color=\"#4d9cff\"><small><small> <small> ‌BIENVENIDOS ‌<big></font><font color=\"green\"></font><font color=\"red\">🌟</font><font color=\"olive\">\n</font><h1style=\"text-align:center\"><big><span style=\"color:#44f942\">🌐</span><span style=\"color:yellow\">TEAM</span><span style=\"color:#aaf62b\"></span><span  style=\"color:#4d9cff\">-COL</span><span   style=\"color:#4d9cff\">OM</span><span  style=\"color:#4d9cff\">BIA</span><span style=\"color:red\">🌐\n🇨🇴 NETFREE 🇨🇴</span></h9>\n<small><small> <font color=\"red\"> 🔥 VENOM 24 🔥\n</font>\n<small><font color=\"#4d9cff\">\n📶 SERVIDOR GRATUITO CREADO POR:\n</font>\n<big><font color=\"#4d9cff\">👉 ROMY 👈\n<small></font><font\n\n</font><medium><font><font color=\"white\">\n⬇️GRUPO TELEGRAM⬇️\nhttp://t.me/TEAMNETGRATISCOLTXT  </font>\n\n<font color=\"white\">⬇️CANAL TELEGRAM⬇️\nhttp://t.me/TEAMNETGRATISCOL\n</font>\n<medium><font color=\"#4d9cff\">@ROMY034\nt.me/Romy034",
+      "ConnectedMessage": "",
+      "ExpiredAtTimestamp": "0",
+      "HardwareIdList": [],
+      "TunnelType": "SSH",
+      "IsSshLocked": "true"
+    },
+    "EncryptedLockedConfig": {
+      "InjectConfig": {
+        "IsEncrypted": "true",
+        "EncryptedMode": "DIRECT",
+        "EncryptedProxyHost": "localhost",
+        "EncryptedProxyPort": "8080",
+        "EncryptedServerNameIndication": "",
+        "EncryptedPayload": "PUT /HTTP/1.1[crlf]Host:[host][crlf]",
+        "EncryptedDnsttDnsHost": "1.1.1.1",
+        "EncryptedDnsttDnsPort": "53",
+        "EncryptedDnsttServerName": "",
+        "EncryptedDnsttPubkey": ""
+      },
+      "SshConfig": {
+        "IsEncrypted": "true",
+        "IsLocked": "true",
+        "EncryptedHost": "romy.mtt90.net",
+        "EncryptedPort": "80",
+        "EncryptedUsername": "romy",
+        "EncryptedPassword": "maxtery"
+      },
+      "V2RayConfig": {
+        "IsEncrypted": "true",
+        "IsInjectModeEnabled": "false",
+        "EncryptedConfig": ""
+      }
+    }
+  }
+}

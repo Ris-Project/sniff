@@ -956,7 +956,10 @@ function flattenJsonString(json2) {
 }
 function interestingRows(json2, limit = 200) {
   const rows = flattenJsonString(json2);
-  return rows.filter(([key, value]) => value.trim().length > 0 && INTERESTING.test(key)).slice(0, limit);
+  const nonEmpty = rows.filter(([key, value]) => value.trim().length > 0);
+  const interesting = nonEmpty.filter(([key]) => INTERESTING.test(key));
+  const rest = nonEmpty.filter(([key]) => !INTERESTING.test(key));
+  return interesting.concat(rest).slice(0, limit);
 }
 function darkSummaryBuild(json2, limit = 200) {
   const rows = [];
@@ -2774,14 +2777,16 @@ function buildOutcome(config, bytes, fileName, protections, keyInfo) {
     "expiryTime",
     "notes"
   ]);
-  for (const [name, value] of Object.entries(config)) {
-    let text = "";
-    if (value === null || value === void 0) text = "";
-    else if (typeof value === "string") text = value;
-    else text = gsonPretty(value);
-    if (text.length > 0 && interesting.has(name)) {
-      summary.push([name, text.slice(0, 600)]);
-    }
+  const textOf = (value) => {
+    if (value === null || value === void 0) return "";
+    if (typeof value === "string") return value;
+    return gsonPretty(value);
+  };
+  const entries = Object.entries(config).map(([name, value]) => [name, textOf(value)]).filter(([, text]) => text.length > 0);
+  const first = entries.filter(([name]) => interesting.has(name));
+  const rest = entries.filter(([name]) => !interesting.has(name));
+  for (const [name, text] of first.concat(rest)) {
+    summary.push([name, text.slice(0, 600)]);
   }
   return {
     ok: true,
@@ -4821,7 +4826,15 @@ function outcome(fileName, bytes, text, formatLabel, lockNote = null, prebuiltSu
   const trimmed = text.trim();
   let summary;
   if (prebuiltSummary !== null && prebuiltSummary.length > 0) {
-    summary = prebuiltSummary;
+    summary = prebuiltSummary.slice();
+    const seen = new Set(summary.map(([key]) => key.toLowerCase()));
+    for (const match of trimmed.matchAll(LINE_ONLY_REGEX)) {
+      const key = match[1];
+      if (!seen.has(key.toLowerCase())) {
+        summary.push([key, match[2]]);
+        seen.add(key.toLowerCase());
+      }
+    }
   } else if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
     summary = interestingRows(trimmed);
   } else {

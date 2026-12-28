@@ -1,6 +1,21 @@
 # Sniff Config
 
-APK Android untuk membuka paksa file config tunnel terkunci, langsung dari HP, tanpa membuka aplikasi tunnel-nya. v2.6.0: **format akun gaya aplikasi tunnel (SSH `host:port@user:pass` + Bug SNI/Payload/Proxy/NS slowdns), link vless/vmess/trojan utuh, tombol SALIN AKUN di bot & APK**, logo baru, hasil Dark Tunnel bongkar lengkap 3 lapis, error per format tidak salah tunjuk, file rusak mojibake diperbaiki otomatis.
+APK Android untuk membuka paksa file config tunnel terkunci, langsung dari HP, tanpa membuka aplikasi tunnel-nya. v2.7.0: **hasil sniff lengkap 100% — semua field config tampil di kartu (tidak ada yang difilter/dibuang), semua format yang didukung diuji end-to-end dengan fixture resmi di repo**, plus format akun gaya aplikasi tunnel (SSH `host:port@user:pass` + Bug SNI/Payload/Proxy/NS slowdns), link vless/vmess/trojan utuh, tombol SALIN AKUN di bot & APK, logo baru, file rusak mojibake diperbaiki otomatis.
+
+## Hasil lengkap, tidak ada yang kelewat (v2.7.0)
+
+Dulu kartu hasil hanya menampilkan field yang "menarik" (payload/host/user/...),
+field teknis seperti `path`, `network`, `tls`, `id`, `nameserver` (slowdns),
+`v2rayConfig` dibuang. Sekarang **semua field non-kosong tampil**: field menarik
+didahulukan, sisanya menyusun setelahnya (maks 200 baris, nilai panjang dipangkas
+saat ditampilkan). Berlaku di semua jalur: JSON (`.dark`/`.ehi`/`.v2box`/dll),
+HC legacy (semua 32 slot HTTP Custom), HCX/HCCFG buka paksa, dan teks config polos.
+
+Semua format yang didukung kini diuji end-to-end oleh **81 test** dengan fixture
+resmi yang di-commit di `telegram-worker/test/fixtures/` (dibuat ulang oleh
+`scripts/gen_fixtures.mjs`): Dark Tunnel & ZIVPN sampel asli + referensi golden,
+HCX4 n19, HCCFG n7, HC legacy 810, HC legacy content (rst AES), file terpotong
+(harus gagal anggun), plus jalur link/JSON/base64/teks dan kelengkapan field.
 
 ## Akun menyatu siap salin (v2.6.0)
 
@@ -123,7 +138,7 @@ Hasil yang terbuka paksa ditandai badge `⚠ TERKUNCI → TERBUKA` di kartu hasi
 ## Build otomatis
 
 Push ke `main` memicu GitHub Actions: unit test sniffer dijalankan dulu, lalu APK release
-ditandatangani dan diterbitkan di halaman **Releases** (`v2.6.0-build.N`). Perubahan di
+ditandatangani dan diterbitkan di halaman **Releases** (`v2.7.0-build.N`). Perubahan di
 `telegram-worker/` otomatis di-deploy ke Cloudflare Workers + setWebhook ulang
 (`deploy-worker.yml`).
 

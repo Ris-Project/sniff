@@ -10,9 +10,18 @@ import { sniff } from "../src/engine/index.js";
 const SAMPLE = "/tmp/samples/original.dark";
 const REFERENCE = "/tmp/samples/dark_result.txt";
 
+/** Fixture di-commit di repo (test/fixtures/); /tmp/samples hanya fallback. */
+function loadFixture(name, encoding) {
+  try {
+    return readFileSync(new URL(`./fixtures/${name}`, import.meta.url), encoding);
+  } catch {
+    return readFileSync(`${"/tmp/samples/"}${name}`, encoding);
+  }
+}
+
 describe("Dark Tunnel sniffer", () => {
   it("decodes original.dark with the channel reference format name", async () => {
-    const bytes = new Uint8Array(readFileSync(SAMPLE));
+    const bytes = new Uint8Array(loadFixture("original.dark"));
     const result = await sniff(bytes, "original.dark");
     assert.equal(result.ok, true, result.message ?? "must open");
     assert.equal(result.formatName, "Dark Tunnel (.dark)");
@@ -20,9 +29,9 @@ describe("Dark Tunnel sniffer", () => {
   });
 
   it("summary carries the golden-reference key/value pairs", async () => {
-    const bytes = new Uint8Array(readFileSync(SAMPLE));
+    const bytes = new Uint8Array(loadFixture("original.dark"));
     const result = await sniff(bytes, "original.dark");
-    const reference = readFileSync(REFERENCE, "utf8");
+    const reference = loadFixture("dark_result.txt", "utf8");
     const expected = [
       ["type", "SSH"],
       ["name", "🌟SSH Movistar Sin Redes"],
@@ -49,7 +58,7 @@ describe("Dark Tunnel sniffer", () => {
   });
 
   it("banner text is decoded, never mojibake", async () => {
-    const bytes = new Uint8Array(readFileSync(SAMPLE));
+    const bytes = new Uint8Array(loadFixture("original.dark"));
     const result = await sniff(bytes, "original.dark");
     assert.ok(result.prettyJson.includes("BIENVENIDOS"));
   });

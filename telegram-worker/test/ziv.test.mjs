@@ -10,9 +10,18 @@ import { sniff } from "../src/engine/index.js";
 const SAMPLE = "/tmp/samples/original.ziv";
 const REFERENCE = "/tmp/samples/ziv_result.txt";
 
+/** Fixture di-commit di repo (test/fixtures/); /tmp/samples hanya fallback. */
+function loadFixture(name, encoding) {
+  try {
+    return readFileSync(new URL(`./fixtures/${name}`, import.meta.url), encoding);
+  } catch {
+    return readFileSync(`${"/tmp/samples/"}${name}`, encoding);
+  }
+}
+
 describe("ZIVPN Tunnel sniffer", () => {
   it("decodes original.ziv with the channel reference format name", async () => {
-    const bytes = new Uint8Array(readFileSync(SAMPLE));
+    const bytes = new Uint8Array(loadFixture("original.ziv"));
     const result = await sniff(bytes, "original.ziv");
     assert.equal(result.ok, true, result.message ?? "must open");
     assert.equal(result.formatName, "ZIVPN Tunnel (.ziv)");
@@ -20,9 +29,9 @@ describe("ZIVPN Tunnel sniffer", () => {
   });
 
   it("summary carries the golden-reference key/value pairs", async () => {
-    const bytes = new Uint8Array(readFileSync(SAMPLE));
+    const bytes = new Uint8Array(loadFixture("original.ziv"));
     const result = await sniff(bytes, "original.ziv");
-    const reference = readFileSync(REFERENCE, "utf8");
+    const reference = loadFixture("ziv_result.txt", "utf8");
     const expected = [
       ["sshPortaLocal", "1080"],
       ["udpResolver", "127.0.0.1:7300"],
@@ -44,7 +53,7 @@ describe("ZIVPN Tunnel sniffer", () => {
   });
 
   it("banner text is decoded, never mojibake", async () => {
-    const bytes = new Uint8Array(readFileSync(SAMPLE));
+    const bytes = new Uint8Array(loadFixture("original.ziv"));
     const result = await sniff(bytes, "original.ziv");
     assert.ok(result.prettyJson.includes("BIENVENIDOS"));
     assert.ok(result.prettyJson.includes("tunnelType"));
